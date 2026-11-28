@@ -111,7 +111,7 @@ async function expectMicReleased(page: Page, label: string): Promise<void> {
 }
 
 async function clickPlay(page: Page): Promise<void> {
-  const play = page.locator('[data-transport="play"]').first()
+  const play = page.locator('[data-transport="play"]').filter({ visible: true }).first()
   await play.waitFor({ state: 'visible', timeout: 8000 })
   await play.click()
 }
@@ -156,7 +156,8 @@ assert.match(pluginSrc, /AVAudioApplication\.requestRecordPermission/)
 assert.match(pluginSrc, /requestRecordPermission/)
 assert.match(pluginSrc, /openSettingsURLString/)
 assert.match(pluginSrc, /setActive\(false\)/)
-assert.match(pluginSrc, /\.measurement/)
+assert.doesNotMatch(pluginSrc, /mode: \.measurement/)
+assert.match(pluginSrc, /mode: \.default/)
 assert.match(pluginSrc, /\.defaultToSpeaker/)
 assert.match(pluginSrc, /\.allowBluetooth,/)
 assert.match(pluginSrc, /Thread\.isMainThread/)
@@ -182,7 +183,17 @@ const tunerSrc = readFileSync(new URL('../src/lib/tuner-session.ts', import.meta
 assert.match(tunerSrc, /requestNativeMicPermission/)
 assert.match(tunerSrc, /micGraphIsLive/)
 assert.match(tunerSrc, /force: snapshot.status === 'listening'/)
-assert.match(tunerSrc, /disposeCaptureIfIdle/)
+assert.match(tunerSrc, /leaveCaptureForPlayback/)
+assert.match(tunerSrc, /abandonTuner/)
+assert.match(tunerSrc, /tunerShouldRun/)
+assert.match(tunerSrc, /finishIfTunerHidden/)
+assert.match(tunerSrc, /if \(!tunerShouldRun\(\)\)/)
+
+const tabSrc = readFileSync(new URL('../src/components/AppTabBar.tsx', import.meta.url), 'utf8')
+assert.match(tabSrc, /abandonTuner\(\)/)
+assert.doesNotMatch(tabSrc, /await /)
+const leaveForTabSrc = tabSrc.slice(tabSrc.indexOf('export function leaveForTab'))
+assert.doesNotMatch(leaveForTabSrc.slice(0, leaveForTabSrc.indexOf('export function AppTabBar')), /await /)
 
 async function runFlowFreshE2(): Promise<void> {
   const { browser } = await launchWithSine(E2_HZ)
@@ -193,7 +204,7 @@ async function runFlowFreshE2(): Promise<void> {
     const heard = await waitForPitch(page, E2_HZ, 'open Tuner fresh')
     assert.ok(heard.engine === 'worklet' || heard.engine === 'analyser', `engine=${heard.engine}`)
     await page.locator('[data-tab="click"]').click()
-    await page.locator('[data-transport="play"]').first().waitFor({ state: 'visible' })
+    await page.locator('[data-transport="play"]').filter({ visible: true }).first().waitFor({ state: 'visible' })
     await expectMicReleased(page, 'fresh Tuner → Click')
   } finally {
     await browser.close()
@@ -207,9 +218,9 @@ async function runFlowPlayThenTuner(): Promise<void> {
     page.setDefaultTimeout(12000)
     await page.goto(`${BASE}/click`, { waitUntil: 'domcontentloaded' })
     await clickPlay(page)
-    await page.locator('[data-transport-playing="1"]').first().waitFor({ timeout: 8000 })
+    await page.locator('[data-transport-playing="1"]').first().waitFor({ state: 'attached', timeout: 8000 })
     await clickPlay(page)
-    await page.locator('[data-transport-playing="0"]').first().waitFor({ timeout: 8000 })
+    await page.locator('[data-transport-playing="0"]').first().waitFor({ state: 'attached', timeout: 8000 })
     await page.locator('[data-tab="tuner"]').click()
     await waitForPitch(page, A2_HZ, 'Click Play → Stop → Tuner')
   } finally {
@@ -227,9 +238,46 @@ async function runFlowTunerPlayTuner(): Promise<void> {
     await page.locator('[data-tab="click"]').click()
     await expectMicReleased(page, 'Tuner → Click')
     await clickPlay(page)
-    await page.locator('[data-transport-playing="1"]').first().waitFor({ timeout: 8000 })
+    await page.locator('[data-transport-playing="1"]').first().waitFor({ state: 'attached', timeout: 8000 })
     await page.locator('[data-tab="tuner"]').click()
     await waitForPitch(page, A2_HZ, 'Tuner → Click Play → Tuner')
+  } finally {
+    await browser.close()
+  }
+}
+
+async function runCycleTunerClickDrums(): Promise<void> {
+  const { browser } = await launchWithSine(A2_HZ)
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    page.setDefaultTimeout(12000)
+    await page.goto(`${BASE}/tuner`, { waitUntil: 'domcontentloaded' })
+    await waitForPitch(page, A2_HZ, 'cycle: Tuner')
+    await page.locator('[data-tab="click"]').click()
+    await expectMicReleased(page, 'cycle: Tuner → Click')
+    await clickPlay(page)
+    await page.locator('[data-transport-playing="1"]').first().waitFor({ state: 'attached', timeout: 8000 })
+    await page.locator('[data-tab="tuner"]').click()
+    await waitForPitch(page, A2_HZ, 'cycle: Click → Tuner')
+    await page.locator('[data-tab="drums"]').click()
+    await expectMicReleased(page, 'cycle: Tuner → Drums')
+    await clickPlay(page)
+    await page.locator('[data-transport-playing="1"]').first().waitFor({ state: 'attached', timeout: 8000 })
+    await page.locator('[data-tab="tuner"]').click()
+    await waitForPitch(page, A2_HZ, 'cycle: Drums → Tuner')
+  } finally {
+    await browser.close()
+  }
+}
+
+async function runColdClickPlay(): Promise<void> {
+  const { browser } = await launchWithSine(A2_HZ)
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    page.setDefaultTimeout(12000)
+    await page.goto(`${BASE}/click`, { waitUntil: 'domcontentloaded' })
+    await clickPlay(page)
+    await page.locator('[data-transport-playing="1"]').first().waitFor({ state: 'attached', timeout: 8000 })
   } finally {
     await browser.close()
   }
@@ -238,4 +286,6 @@ async function runFlowTunerPlayTuner(): Promise<void> {
 await runFlowFreshE2()
 await runFlowPlayThenTuner()
 await runFlowTunerPlayTuner()
+await runCycleTunerClickDrums()
+await runColdClickPlay()
 console.log('tuner-mic-flows: ok')

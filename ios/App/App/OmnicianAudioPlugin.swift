@@ -170,23 +170,24 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         playAndRecord = panr
         let session = AVAudioSession.sharedInstance()
         let category: AVAudioSession.Category = panr ? .playAndRecord : .playback
-        // Tuner: speaker + BT headphones (A2DP) + BT headsets (HFP). Measurement
-        // mode skips voice AGC so McLeod sees the real input level.
+        // Tuner uses playAndRecord with speaker + BT. Never measurement
+        // mode — that ducks / reroutes output to the receiver, so Click/Drums
+        // stay silent after leaving Tuner.
         let options: AVAudioSession.CategoryOptions = panr
             ? [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
             : []
-        let mode: AVAudioSession.Mode = panr ? .measurement : .default
+        let mode: AVAudioSession.Mode = .default
         // Re-setting the category while WKWebView Web Audio is running
         // interrupts the AudioContext after a couple of hits.
         let needsCategory = session.category != category
             || session.categoryOptions != options
             || session.mode != mode
         if needsCategory {
+            // Deactivate first so we fully leave measurement mode / the other
+            // category before WKWebView schedules clicks.
+            try? session.setActive(false)
             if panr {
-                // Leave .playback fully before the mic. setCategory(.playAndRecord)
-                // on an active .playback session leaves WKWebView getUserMedia silent.
-                try? session.setActive(false)
-                try session.setCategory(.playAndRecord, mode: .measurement, options: options)
+                try session.setCategory(.playAndRecord, mode: .default, options: options)
             } else {
                 try session.setCategory(.playback, mode: .default, options: [])
             }

@@ -107,9 +107,16 @@ export async function openOmnicianAppSettings(): Promise<boolean> {
   }
 }
 
-/** Resolves after the latest native setSession write (or skip) has finished. */
-export async function waitNativeAudioSession(): Promise<void> {
-  await applyChain.catch(() => undefined)
+export const NATIVE_SESSION_WAIT_MS = 450
+
+/** Resolves after the latest native setSession write (or skip), or the timeout. */
+export async function waitNativeAudioSession(ms = NATIVE_SESSION_WAIT_MS): Promise<void> {
+  await Promise.race([
+    applyChain.catch(() => undefined),
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, ms)
+    }),
+  ])
 }
 
 async function pullNativeSessionSnapshot(): Promise<void> {

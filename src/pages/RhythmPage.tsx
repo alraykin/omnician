@@ -700,7 +700,7 @@ export function RhythmPage() {
   const playGenRef = useRef(0)
   const startingRef = useRef(false)
   const startStop = useCallback(() => {
-    if (playingRef.current || startingRef.current) {
+    if (playingRef.current) {
       startingRef.current = false
       playGenRef.current += 1
       halt('user-stop')
@@ -717,14 +717,11 @@ export function RhythmPage() {
         void kit?.ensureAnnounce(speedBuilder.fromPct)
       }
     })
-    void waitUntilPlaybackRunning(ctx).then((running) => {
-      if (playGenRef.current !== gen) {
-        startingRef.current = false
-        return
-      }
+    setPlaying(true)
+    startingRef.current = false
+    void waitUntilPlaybackRunning(ctx).then(() => {
+      if (playGenRef.current !== gen) return
       startingRef.current = false
-      if (!running) return
-      setPlaying(true)
     })
   }, [claimNowPlaying, ensureKit, halt, speedBuilder.announce, speedBuilder.enabled, speedBuilder.fromPct])
   const startStopRef = useRef(startStop)
@@ -859,16 +856,12 @@ export function RhythmPage() {
     void ensureKit()
     setDrumBarIndex(0)
     setRecording(true)
-    void waitUntilPlaybackRunning(ctx).then((running) => {
+    setPlaying(true)
+    void waitUntilPlaybackRunning(ctx).then(() => {
       if (playGenRef.current !== gen) {
         setRecording(false)
-        return
+        setPlaying(false)
       }
-      if (!running) {
-        setRecording(false)
-        return
-      }
-      setPlaying(true)
     })
   }, [claimNowPlaying, ensureKit, halt, recording])
 
@@ -949,16 +942,12 @@ export function RhythmPage() {
     void ensureKit()
     setDrumBarIndex(0)
     setRecording(true)
-    void waitUntilPlaybackRunning(ctx).then((running) => {
+    setPlaying(true)
+    void waitUntilPlaybackRunning(ctx).then(() => {
       if (playGenRef.current !== gen) {
         setRecording(false)
-        return
+        setPlaying(false)
       }
-      if (!running) {
-        setRecording(false)
-        return
-      }
-      setPlaying(true)
     })
   }, [claimNowPlaying, ensureKit, startNewBeat])
 

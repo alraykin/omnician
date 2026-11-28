@@ -6,6 +6,7 @@ import {
   listenNativeSession,
   pullNativeAudioSession,
   resetNativeAudioSessionForTests,
+  NATIVE_SESSION_WAIT_MS,
   waitNativeAudioSession,
 } from '@/native/ios-audio-session'
 import { clearNowPlaying, primeNowPlayingMetadata } from '@/lib/now-playing'
@@ -174,7 +175,7 @@ export function silentWavDataUrl(): string {
   return `data:audio/wav;base64,${btoa(binary)}`
 }
 
-function writeAudioSession(type: AudioSessionKind): boolean {
+function writeAudioSession(type: AudioSessionKind, force = false): boolean {
   const native = applyNativeAudioSession(type)
   const session = safariAudioSession()
   if (!session) {
@@ -188,7 +189,10 @@ function writeAudioSession(type: AudioSessionKind): boolean {
   // Changing navigator.audioSession.type while Click/Drums are running
   // interrupts WKWebView after one or two hits — defer .playback only.
   // Tuner/Listen getUserMedia needs a record-capable session immediately.
+  // Leaving Tuner must not defer: leftover playAndRecord/.measurement
+  // leaves Click/Drums silent.
   if (
+    !force &&
     type !== 'play-and-record' &&
     playback &&
     contextState(playback) === 'running'
@@ -315,8 +319,16 @@ export function claimPlayAndRecordSessionFromGesture(): void {
 
 export function restorePlaybackSessionAfterMic(): void {
   if (countLiveMicTracks().live > 0) return
+  holdPlaybackSuspended = false
   wantedSession = 'playback'
-  writeAudioSession('playback')
+  writeAudioSession('playback', true)
+}
+
+/** Stop mic hardware + capture graph and force .playback. Sync; tab switches must not await. */
+export function leaveCaptureForPlayback(): void {
+  endLiveMicSessions()
+  closeCaptureContext()
+  restorePlaybackSessionAfterMic()
 }
 
 export function resetAudioSessionForTests(): void {
@@ -690,19 +702,30 @@ export function preparePlaybackFromGesture(): AudioContext {
  */
 export async function waitUntilPlaybackRunning(ctx?: AudioContext | BaseAudioContext | null): Promise<boolean> {
   await waitNativeAudioSession()
-  const play = ctx && contextState(ctx as AudioContext) !== 'closed' ? (ctx as AudioContext) : playback
-  if (!play || contextState(play) === 'closed') return false
+  rebuildPlaybackIfInterrupted()
+  let play =
+    ctx && contextState(ctx as AudioContext) !== 'closed' ? (ctx as AudioContext) : playback
+  if (!play || contextState(play) === 'closed') {
+    play = getPlaybackAudioContext()
+    resumeFromGesture(play)
+  }
   if (contextState(play) === 'running') {
     holdPlaybackGraph()
     return true
   }
-  const ok = await resumeCtx(play)
+  const ok = await Promise.race([
+    resumeCtx(play),
+    new Promise<boolean>((resolve) => {
+      setTimeout(() => resolve(contextState(play) === 'running'), NATIVE_SESSION_WAIT_MS)
+    }),
+  ])
   if (ok || contextState(play) === 'running') {
     holdPlaybackGraph()
     return true
   }
   noteAudioEvent(`ctx still ${contextState(play)} after resume`)
-  return false
+  holdPlaybackGraph()
+  return contextState(play) !== 'closed'
 }
 
 /** Resume (or create) playback. Rebuilds an interrupted graph in this tap. */

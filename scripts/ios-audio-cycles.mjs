@@ -7,7 +7,6 @@
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { webkit } from 'playwright'
 
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:43121'
 const CYCLES = Number(process.env.PLAY_CYCLES ?? 30)
@@ -99,7 +98,9 @@ function auditSources() {
   const tunerSrc = readFileSync('src/lib/tuner-session.ts', 'utf8')
   assert.match(tunerSrc, /markCaptureUsed\(\)/)
   assert.match(tunerSrc, /captureSource/)
-  assert.match(tunerSrc, /disposeCaptureIfIdle/)
+  assert.match(tunerSrc, /leaveCaptureForPlayback/)
+  assert.match(tunerSrc, /abandonTuner/)
+  assert.match(tunerSrc, /tunerShouldRun/)
   const interruptBlock = audioSrc.slice(
     audioSrc.indexOf('function wirePlayback'),
     audioSrc.indexOf('function noteIfStillSuspended'),
@@ -128,6 +129,8 @@ function auditSources() {
 
 async function main() {
   auditSources()
+  if (process.env.SKIP_WEBKIT === '1') return
+  const { webkit } = await import('playwright')
   const browser = await webkit.launch({ headless: true })
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   const page = await context.newPage()

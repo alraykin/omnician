@@ -1,11 +1,10 @@
 import { Link, useLocation } from 'react-router-dom'
 
 import { TunerLink } from '@/components/TunerLink'
-import { releaseAllCapture } from '@/lib/audio-context'
 import { getTempoListener } from '@/lib/tempo-listen'
 import { primeRhythmKit } from '@/lib/rhythm-audio'
 import { CLICK_PATH, DRUMS_PATH, TUNER_PATH } from '@/lib/tool-routes'
-import { leaveTunerPage } from '@/lib/tuner-session'
+import { abandonTuner } from '@/lib/tuner-session'
 import { cn } from '@/lib/utils'
 
 export const TAB_IDS = ['home', 'tuner', 'click', 'drums'] as const
@@ -32,12 +31,11 @@ function activeTab(pathname: string): TabId {
   return 'home'
 }
 
-/** Same teardown as tapping a header tab. Wordmark Home uses this too. */
+/** Same teardown as tapping a header tab. Wordmark Home uses this too. Never await. */
 export function leaveForTab(next: TabId) {
   getTempoListener().release()
   if (next === 'tuner') return
-  leaveTunerPage()
-  releaseAllCapture()
+  abandonTuner()
 }
 
 export function AppTabBar({

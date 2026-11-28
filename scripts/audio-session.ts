@@ -20,6 +20,7 @@ import {
   hasSafariAudioSession,
   resetAudioSessionForTests,
   restorePlaybackSessionAfterMic,
+  leaveCaptureForPlayback,
   silentWavDataUrl,
 } from '../src/lib/audio-context.ts'
 import {
@@ -85,6 +86,10 @@ assert.match(src, /session \$\{type\} deferred/)
 assert.match(src, /type !== 'play-and-record'/)
 assert.match(src, /waitUntilPlaybackRunning/)
 assert.match(src, /rebuildPlaybackIfInterrupted/)
+assert.match(src, /leaveCaptureForPlayback/)
+assert.match(src, /writeAudioSession\('playback', true\)/)
+assert.match(src, /NATIVE_SESSION_WAIT_MS/)
+assert.match(src, /Promise\.race\(\[/)
 assert.equal(playbackContextShouldRebuild('interrupted'), true)
 assert.equal(playbackContextShouldRebuild('closed'), true)
 assert.equal(playbackContextShouldRebuild('running'), false)
@@ -106,6 +111,7 @@ assert.match(nativeSession, /kind === 'play-and-record' \? 'playAndRecord' : 'pl
 assert.match(nativeSession, /setNowPlaying/)
 assert.match(nativeSession, /requestNativeMicPermission/)
 assert.match(nativeSession, /openOmnicianAppSettings/)
+assert.match(nativeSession, /NATIVE_SESSION_WAIT_MS/)
 
 const rhythmSrc = readFileSync(new URL('../src/lib/rhythm-audio.ts', import.meta.url), 'utf8')
 assert.doesNotMatch(rhythmSrc, /document\.createElement\(\s*['"]audio['"]/)
@@ -148,6 +154,12 @@ assert.equal(getWantedAudioSession(), 'play-and-record')
 
 restorePlaybackSessionAfterMic()
 assert.equal(session.type, 'playback')
+assert.equal(getWantedAudioSession(), 'playback')
+
+claimPlayAndRecordSessionFromGesture()
+assert.equal(session.type, 'play-and-record')
+leaveCaptureForPlayback()
+assert.equal(session.type, 'playback', 'leaving Tuner must force .playback even if a playback graph is running')
 assert.equal(getWantedAudioSession(), 'playback')
 
 const created: Array<{
@@ -241,8 +253,11 @@ const rhythm = readFileSync(new URL('../src/pages/RhythmPage.tsx', import.meta.u
 assert.match(rhythm, /preparePlaybackFromGesture\(\)/)
 const playTap = rhythm.slice(rhythm.indexOf('const startStop = useCallback'))
 assert.ok(playTap.indexOf('claimNowPlaying()') < playTap.indexOf('preparePlaybackFromGesture()'))
-assert.ok(playTap.indexOf('waitUntilPlaybackRunning(ctx)') < playTap.indexOf('setPlaying(true)'))
-assert.ok(playTap.indexOf('preparePlaybackFromGesture()') < playTap.indexOf('waitUntilPlaybackRunning(ctx)'))
+assert.ok(playTap.indexOf('preparePlaybackFromGesture()') < playTap.indexOf('setPlaying(true)'))
+assert.ok(
+  playTap.indexOf('setPlaying(true)') < playTap.indexOf('waitUntilPlaybackRunning(ctx)'),
+  'Play must set playing in the tap, not after awaiting the native session',
+)
 
 const mic = readFileSync(new URL('../src/lib/mic-capture.ts', import.meta.url), 'utf8')
 assert.match(mic, /prepareCaptureFromGesture\(\)/)
@@ -257,7 +272,14 @@ const tunerSrc = readFileSync(new URL('../src/lib/tuner-session.ts', import.meta
 assert.match(tunerSrc, /micGraphIsLive/)
 assert.match(tunerSrc, /await ctx\.resume\(\)/)
 assert.match(tunerSrc, /leaveTunerPage/)
-assert.match(tunerSrc, /disposeCaptureIfIdle/)
+assert.match(tunerSrc, /leaveCaptureForPlayback/)
+assert.match(tunerSrc, /abandonTuner/)
+assert.match(tunerSrc, /tunerShouldRun/)
+assert.match(tunerSrc, /finishIfTunerHidden/)
+
+const tabBar = readFileSync(new URL('../src/components/AppTabBar.tsx', import.meta.url), 'utf8')
+assert.match(tabBar, /abandonTuner\(\)/)
+assert.doesNotMatch(tabBar, /await /)
 assert.match(src, /awaitPlayAndRecordForMic/)
 assert.match(src, /capture resume after interrupt/)
 assert.match(nativeSession, /awaitNativePlayAndRecord/)

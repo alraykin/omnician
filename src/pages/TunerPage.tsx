@@ -134,6 +134,7 @@ export function TunerPage() {
     enterTunerPage()
 
     const onGesture = () => {
+      // Tab taps bubble here after leaveForTab. startTuner no-ops when hidden.
       void startTuner({ fromGesture: true })
     }
     const onResume = () => {
@@ -756,7 +757,7 @@ export function TunerPage() {
       ) : null}
 
       {tunerFold === 'book' || tunerFold === 'laptop' ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-[95] px-3">
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 px-3">
           <TunerMicGate
             status={status}
             needsGesture={needsGesture}
