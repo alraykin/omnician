@@ -8,7 +8,20 @@ import {
   onHiddenReleaseCapture,
   releaseMicStream,
 } from '@/lib/audio-context'
-import { hasNativeAudioSessionPlugin, requestNativeMicPermission } from '@/native/ios-audio-session'
+import {
+  bindTunerLifecycle,
+  isTunerWanted,
+  lifecycleGeneration,
+  markTunerGesture,
+  setLifecyclePhase,
+} from '@/lib/audio-lifecycle'
+import { isNativeApp } from '@/lib/native-origin'
+import {
+  hasNativeAudioSessionPlugin,
+  peekNativeMicPermission,
+  requestNativeMicPermission,
+  type NativeMicPermission,
+} from '@/native/ios-audio-session'
 import { clampA4 } from '@/lib/custom-presets'
 import { analyzeFrequency, A4_HZ, rms } from '@/lib/notes'
 import {
@@ -33,7 +46,6 @@ import {
 } from '@/lib/reference-tone'
 
 const UI_PERIOD_MS = 16
-const ORPHAN_PRIME_MS = 1600
 
 export type TunerStatus =
   | 'idle'
@@ -60,10 +72,13 @@ export type TunerDebugInfo = {
   engine: 'worklet' | 'analyser' | 'none'
 }
 
+export type TunerPermission = NativeMicPermission | 'unknown'
+
 export type TunerSnapshot = {
   status: TunerStatus
   reading: TunerReading | null
   needsGesture: boolean
+  permission: TunerPermission
   debug: TunerDebugInfo
 }
 
@@ -78,6 +93,7 @@ type EstimateMsg = {
 type StartOptions = {
   fromGesture?: boolean
   force?: boolean
+  generation?: number
   streamPromise?: Promise<MediaStream>
 }
 
@@ -100,14 +116,14 @@ let snapshot: TunerSnapshot = {
   status: 'idle',
   reading: null,
   needsGesture: false,
+  permission: 'unknown',
   debug: emptyDebug(),
 }
 
 let a4Hz = A4_HZ
 let sessionId = 0
-let pageCount = 0
-let orphanTimer = 0
 let lastStartHadGesture = false
+let startGeneration = 0
 let lastError = ''
 let lastCaptureRate: number | null = null
 let lastChannelCount: number | null = null
@@ -161,9 +177,10 @@ function exposeDebug(): void {
       return {
         status: snapshot.status,
         needsGesture: snapshot.needsGesture,
+        permission: snapshot.permission,
         track: stream?.getAudioTracks()[0]?.readyState ?? 'none',
         context: audio?.state ?? 'none',
-        pages: pageCount,
+        pages: isTunerWanted() ? 1 : 0,
         lastError,
         engine,
         sampleRate: audio?.sampleRate ?? null,
@@ -357,26 +374,23 @@ function micGraphIsLive(): boolean {
   return tracksAreLive()
 }
 
-function tunerShouldRun(): boolean {
-  return pageCount > 0 || orphanTimer > 0
-}
-
 /** In-flight startTuner must not keep the mic after the user left Tuner. */
 function finishIfTunerHidden(session: number, extraStream?: MediaStream | null): boolean {
   if (sessionId !== session) {
     if (extraStream) releaseMicStream(extraStream)
     return true
   }
-  if (tunerShouldRun()) return false
+  if (isTunerWanted() && startGeneration === lifecycleGeneration()) return false
   if (extraStream) releaseMicStream(extraStream)
   teardown('idle')
   leaveCaptureForPlayback()
+  setLifecyclePhase('idle')
   return true
 }
 
 function maybeRestartSilentNativeMic(signal: number, now: number): void {
   if (!hasNativeAudioSessionPlugin()) return
-  if (!tunerShouldRun() || snapshot.status !== 'listening') return
+  if (!isTunerWanted() || snapshot.status !== 'listening') return
   if (demoToneActive()) return
   if (signal >= 0.001) {
     emptySince = 0
@@ -414,39 +428,34 @@ export function getTunerInputDeviceId(): string | null {
 export async function setTunerInputDevice(id: string | null): Promise<void> {
   preferredDeviceId = id
   saveInputDeviceId(id)
-  if (pageCount > 0) {
-    const micPromise = requestRawMic(preferredDeviceId)
+  if (isTunerWanted()) {
+    const micPromise = requestRawMic(preferredDeviceId, { prompt: true })
     await startTuner({ force: true, fromGesture: true, streamPromise: micPromise })
   }
 }
 
 export function stopTuner(): void {
-  if (orphanTimer) {
-    window.clearTimeout(orphanTimer)
-    orphanTimer = 0
-  }
   teardown('idle')
+  setLifecyclePhase('idle')
 }
 
-/** Leave Click/Drums/Home: drop pageCount, stop the mic, restore .playback. Sync. */
-export function abandonTuner(): void {
+/** Stop mic + restore .playback. Sync; tab switches must not await. */
+export function haltTuner(): void {
   stopReferenceTone()
-  pageCount = 0
-  stopTuner()
+  teardown('idle')
   leaveCaptureForPlayback()
+  setLifecyclePhase('idle')
 }
 
 export async function startTuner(options: StartOptions = {}): Promise<void> {
   const fromGesture = Boolean(options.fromGesture)
-  if (fromGesture) lastStartHadGesture = true
-
-  // Tab pointerdown bubbles to TunerPage's window listener *after* leaveForTab
-  // already stopped the mic. Do not start capture on a hidden Tuner.
-  if (!tunerShouldRun()) {
-    stopTuner()
-    leaveCaptureForPlayback()
-    return
+  if (fromGesture) {
+    lastStartHadGesture = true
+    markTunerGesture()
   }
+
+  startGeneration = options.generation ?? lifecycleGeneration()
+  if (!isTunerWanted()) return
 
   const deadListening = snapshot.status === 'listening' && !micGraphIsLive()
   const force = Boolean(options.force) || deadListening
@@ -470,6 +479,7 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
   }
 
   emit({ status: 'starting', reading: null, needsGesture: false })
+  setLifecyclePhase('requesting')
   smooth = createSmoothState()
 
   const session = sessionId + 1
@@ -493,14 +503,19 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
   const useDemo = Number.isFinite(demoHz) && demoHz > 20 && demoHz < 4000
 
   if (!useDemo) {
-    const nativePerm = await requestNativeMicPermission()
+    const nativePerm = fromGesture
+      ? await requestNativeMicPermission()
+      : await peekNativeMicPermission()
     if (finishIfTunerHidden(session)) return
+    emit({ permission: nativePerm })
     if (nativePerm === 'denied') {
-      emit({ status: 'denied', reading: null, needsGesture: false })
+      emit({ status: 'denied', reading: null, needsGesture: false, permission: 'denied' })
+      setLifecyclePhase('idle')
       return
     }
-    if (nativePerm === 'undetermined' && !fromGesture && !lastStartHadGesture) {
-      emit({ status: 'idle', reading: null, needsGesture: true })
+    if (nativePerm === 'undetermined' && isNativeApp() && !fromGesture && !lastStartHadGesture) {
+      emit({ status: 'idle', reading: null, needsGesture: true, permission: 'undetermined' })
+      setLifecyclePhase('idle')
       return
     }
   }
@@ -520,7 +535,7 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
     markCaptureUsed()
     let nextStream: MediaStream
     try {
-      nextStream = await (options.streamPromise ?? requestRawMic(preferredDeviceId))
+      nextStream = await (options.streamPromise ?? requestRawMic(preferredDeviceId, { prompt: fromGesture }))
     } catch (error) {
       lastError = `${error instanceof Error ? error.name : 'Error'}: ${error instanceof Error ? error.message : String(error)}`
       if (audio === ctx) audio = null
@@ -685,21 +700,24 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
     emit({
       status: 'listening',
       needsGesture,
+      permission: 'granted',
       reading: null,
       debug: currentDebug(),
     })
+    setLifecyclePhase('running')
   } catch (error) {
     lastError = `${error instanceof Error ? error.name : 'Error'}: ${error instanceof Error ? error.message : String(error)}`
     if (sessionId !== session) return
     teardown(null)
     emit({ status: 'error', needsGesture: true, reading: null })
+    setLifecyclePhase('idle')
   }
 }
 
 export async function resumeTuner(): Promise<void> {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
 
-  if (!tunerShouldRun()) return
+  if (!isTunerWanted()) return
 
   if (micGraphIsLive()) {
     const resumed = await resumeContext()
@@ -712,41 +730,22 @@ export async function resumeTuner(): Promise<void> {
 
 export function primeTuner(): void {
   lastStartHadGesture = true
+  markTunerGesture()
 }
 
+/** Tap on the Tuner tab: resume contexts in the gesture; routing starts capture. */
 export function beginTunerFromTap(): void {
   primeTuner()
-  void requestNativeMicPermission()
-  if (orphanTimer) window.clearTimeout(orphanTimer)
-  orphanTimer = window.setTimeout(() => {
-    orphanTimer = 0
-    if (pageCount === 0) {
-      stopTuner()
-      leaveCaptureForPlayback()
-    }
-  }, ORPHAN_PRIME_MS)
-  if (micGraphIsLive()) {
-    void resumeContext()
-    return
-  }
-  const restart = snapshot.status === 'starting' || snapshot.status === 'listening'
-  const micPromise = requestRawMic(preferredDeviceId)
-  void startTuner({ fromGesture: true, force: restart, streamPromise: micPromise })
+  void resumeContext()
 }
 
 export function enterTunerPage(): void {
-  pageCount += 1
   emptyRetries = 0
   emptySince = 0
-  if (orphanTimer) {
-    window.clearTimeout(orphanTimer)
-    orphanTimer = 0
-  }
   if (micGraphIsLive()) {
     void resumeContext()
     return
   }
-  if (snapshot.status === 'starting') return
   void startTuner({
     fromGesture: lastStartHadGesture,
     force: snapshot.status === 'listening',
@@ -754,15 +753,17 @@ export function enterTunerPage(): void {
 }
 
 export function leaveTunerPage(): void {
-  pageCount = Math.max(0, pageCount - 1)
-  if (pageCount > 0) return
-  abandonTuner()
+  haltTuner()
 }
 
 onHiddenReleaseCapture(() => {
   stopReferenceTone()
-  if (stream) stopTuner()
+  if (stream) haltTuner()
 })
+
+bindTunerLifecycle((generation, fromGesture) => {
+  void startTuner({ fromGesture, force: true, generation })
+}, haltTuner)
 
 onReferenceToneChange((hz) => {
   rejectHz = hz

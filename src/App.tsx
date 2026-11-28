@@ -7,13 +7,12 @@ import { PostureDebugOverlay } from '@/components/PostureDebugOverlay'
 import { PhonePortraitGuard } from '@/components/PhonePortraitGuard'
 import { ComingSoonPage } from '@/pages/ComingSoonPage'
 import { AudioLabPage } from '@/pages/AudioLabPage'
+import { ToolKeepAlive } from '@/components/ToolKeepAlive'
 import { HomePage } from '@/pages/HomePage'
 import { FactoryPage } from '@/pages/FactoryPage'
 import { LegalPage } from '@/pages/LegalPage'
-import { RhythmPage } from '@/pages/RhythmPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { SilentLabPage } from '@/pages/SilentLabPage'
-import { TunerPage } from '@/pages/TunerPage'
 import { legacyRhythmLocation } from '@/lib/tool-routes'
 import type { RhythmMode } from '@/lib/rhythm'
 
@@ -23,6 +22,10 @@ function AudioDebugGate() {
   if (pathname === '/audio-lab' || pathname === '/lab/silent') return null
   if (params.get('debug') !== 'audio') return null
   return <AudioDebugOverlay />
+}
+
+function IdleRoute() {
+  return null
 }
 
 function LegacyRhythmRedirect({ force }: { force?: RhythmMode }) {
@@ -43,14 +46,13 @@ export default function App() {
       <PostureDebugOverlay />
       <DuoStatusStrip />
       <PhonePortraitGuard />
+      <ToolKeepAlive />
       <Routes>
         <Route path="/" element={<HomePage />} />
-        <Route path="/tuner" element={<TunerPage />} />
-        <Route path="/tuner/*" element={<TunerPage />} />
-        <Route element={<RhythmPage />}>
-          <Route path="/click" element={null} />
-          <Route path="/drums" element={null} />
-        </Route>
+        <Route path="/tuner" element={<IdleRoute />} />
+        <Route path="/tuner/*" element={<IdleRoute />} />
+        <Route path="/click" element={<IdleRoute />} />
+        <Route path="/drums" element={<IdleRoute />} />
         <Route path="/rhythm" element={<LegacyRhythmRedirect />} />
         <Route path="/rhythm/*" element={<LegacyRhythmRedirect />} />
         <Route path="/metronome" element={<LegacyRhythmRedirect force="click" />} />

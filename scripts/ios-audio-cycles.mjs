@@ -99,8 +99,8 @@ function auditSources() {
   assert.match(tunerSrc, /markCaptureUsed\(\)/)
   assert.match(tunerSrc, /captureSource/)
   assert.match(tunerSrc, /leaveCaptureForPlayback/)
-  assert.match(tunerSrc, /abandonTuner/)
-  assert.match(tunerSrc, /tunerShouldRun/)
+  assert.match(tunerSrc, /haltTuner/)
+  assert.match(readFileSync('src/lib/audio-lifecycle.ts', 'utf8'), /enterTool/)
   const interruptBlock = audioSrc.slice(
     audioSrc.indexOf('function wirePlayback'),
     audioSrc.indexOf('function noteIfStillSuspended'),

@@ -1,10 +1,10 @@
 import { Link, useLocation } from 'react-router-dom'
 
 import { TunerLink } from '@/components/TunerLink'
+import { enterTool, markTunerGesture, tabToTool } from '@/lib/audio-lifecycle'
 import { getTempoListener } from '@/lib/tempo-listen'
 import { primeRhythmKit } from '@/lib/rhythm-audio'
 import { CLICK_PATH, DRUMS_PATH, TUNER_PATH } from '@/lib/tool-routes'
-import { abandonTuner } from '@/lib/tuner-session'
 import { cn } from '@/lib/utils'
 
 export const TAB_IDS = ['home', 'tuner', 'click', 'drums'] as const
@@ -22,7 +22,7 @@ const TABS: {
   { id: 'drums', label: 'Drums', to: DRUMS_PATH, prime: primeRhythmKit },
 ]
 
-function activeTab(pathname: string): TabId {
+export function tabFromPath(pathname: string): TabId {
   if (pathname.startsWith(TUNER_PATH)) return 'tuner'
   if (pathname.startsWith(DRUMS_PATH) || pathname === '/drum-machine') return 'drums'
   if (pathname.startsWith(CLICK_PATH) || pathname === '/metronome' || pathname.startsWith('/rhythm')) {
@@ -34,8 +34,11 @@ function activeTab(pathname: string): TabId {
 /** Same teardown as tapping a header tab. Wordmark Home uses this too. Never await. */
 export function leaveForTab(next: TabId) {
   getTempoListener().release()
-  if (next === 'tuner') return
-  abandonTuner()
+  if (next === 'tuner') {
+    markTunerGesture()
+    return
+  }
+  enterTool(tabToTool(next))
 }
 
 export function AppTabBar({
@@ -44,7 +47,7 @@ export function AppTabBar({
   className?: string
 }) {
   const location = useLocation()
-  const current = activeTab(location.pathname)
+  const current = tabFromPath(location.pathname)
   const currentLabel = TABS.find((tab) => tab.id === current)?.label ?? 'Omnician'
 
   return (

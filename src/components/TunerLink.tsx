@@ -1,6 +1,7 @@
 import { type MouseEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
+import { enterTool, markTunerGesture } from '@/lib/audio-lifecycle'
 import { beginTunerFromTap } from '@/lib/tuner-session'
 
 type TunerLinkProps = {
@@ -44,8 +45,10 @@ export function TunerLink({
         onClick?.(event)
         if (event.defaultPrevented || modifiedClick(event)) return
         event.preventDefault()
-        navigate(href)
+        markTunerGesture()
         beginTunerFromTap()
+        enterTool('tuner')
+        navigate(href)
       }}
     >
       {children}

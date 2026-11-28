@@ -5,7 +5,7 @@ import {
   prepareCaptureFromGesture,
   resumeCaptureAudioContext,
 } from '@/lib/audio-context'
-import { requestNativeMicPermission } from '@/native/ios-audio-session'
+import { peekNativeMicPermission, requestNativeMicPermission } from '@/native/ios-audio-session'
 
 type ChromeAudioTrack = MediaTrackConstraints & {
   googEchoCancellation?: boolean
@@ -83,16 +83,21 @@ export async function listAudioInputs(): Promise<MediaDeviceInfo[]> {
   }
 }
 
-export async function requestRawMic(deviceId?: string | null): Promise<MediaStream> {
+export async function requestRawMic(
+  deviceId?: string | null,
+  options?: { prompt?: boolean },
+): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw Object.assign(new Error('NO_MIC_API'), { code: 'unavailable' })
   }
 
-  // Native iOS prompt first — WKWebView getUserMedia often never asks.
-  // Then claim play-and-record and wait until it is active before GUM.
-  const nativePerm = await requestNativeMicPermission()
+  const prompt = options?.prompt !== false
+  const nativePerm = prompt ? await requestNativeMicPermission() : await peekNativeMicPermission()
   if (nativePerm === 'denied') {
     throw Object.assign(new Error('MIC_DENIED'), { name: 'NotAllowedError' })
+  }
+  if (nativePerm === 'undetermined' && !prompt) {
+    throw Object.assign(new Error('MIC_PROMPT'), { name: 'NotAllowedError' })
   }
   prepareCaptureFromGesture()
   await awaitPlayAndRecordForMic()

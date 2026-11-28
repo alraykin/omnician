@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 
 import { A4_HZ } from '@/lib/notes'
+import { enterTool, markTunerGesture } from '@/lib/audio-lifecycle'
 import {
   getTunerSnapshot,
   setTunerA4,
-  startTuner,
   stopTuner,
   subscribeTuner,
   type TunerDebugInfo,
@@ -28,8 +28,12 @@ export function useTuner(a4Hz = A4_HZ) {
     status: state.status,
     reading: state.reading,
     needsGesture: state.needsGesture,
+    permission: state.permission,
     debug: state.debug,
-    start: () => startTuner({ fromGesture: true }),
+    start: () => {
+      markTunerGesture()
+      enterTool('tuner', { force: true })
+    },
     stop: stopTuner,
   }
 }

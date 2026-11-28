@@ -60,13 +60,8 @@ import {
 } from '@/lib/reference-tone'
 import { isTwelveString } from '@/lib/headstock'
 import { subscribeTunerDebug } from '@/lib/tuner-debug'
-import {
-  enterTunerPage,
-  leaveTunerPage,
-  resumeTuner,
-  startTuner,
-  stopTuner,
-} from '@/lib/tuner-session'
+import { enterTool, markTunerGesture } from '@/lib/audio-lifecycle'
+import { resumeTuner } from '@/lib/tuner-session'
 import { cn } from '@/lib/utils'
 
 export function TunerPage() {
@@ -121,7 +116,7 @@ export function TunerPage() {
   const celebratedRef = useRef(demo.glow)
   const initialTuningRef = useRef<string | null>(null)
 
-  const { status, reading, needsGesture, debug } = useTuner(a4Hz)
+  const { status, reading, needsGesture, permission, debug } = useTuner(a4Hz)
   const [playingId, setPlayingId] = useState<string | null>(getPlayingToneId)
   const tunerFold = useToolFoldLayout('tuner')
   const innerFold = useInnerFoldAvailable()
@@ -131,34 +126,15 @@ export function TunerPage() {
   useEffect(() => subscribePlayingTone(setPlayingId), [])
 
   useEffect(() => {
-    enterTunerPage()
-
-    const onGesture = () => {
-      // Tab taps bubble here after leaveForTab. startTuner no-ops when hidden.
-      void startTuner({ fromGesture: true })
-    }
     const onResume = () => {
-      if (document.visibilityState === 'hidden') {
-        stopReferenceTone()
-        stopTuner()
-        return
-      }
+      if (document.visibilityState === 'hidden') return
       void resumeTuner()
     }
-
-    window.addEventListener('pointerdown', onGesture)
-    window.addEventListener('touchstart', onGesture, { passive: true })
-    window.addEventListener('keydown', onGesture)
     document.addEventListener('visibilitychange', onResume)
     window.addEventListener('pageshow', onResume)
-
     return () => {
-      window.removeEventListener('pointerdown', onGesture)
-      window.removeEventListener('touchstart', onGesture)
-      window.removeEventListener('keydown', onGesture)
       document.removeEventListener('visibilitychange', onResume)
       window.removeEventListener('pageshow', onResume)
-      leaveTunerPage()
     }
   }, [])
 
@@ -474,6 +450,7 @@ export function TunerPage() {
           )}
           aria-live="polite"
           data-tuner-status={status}
+          data-tuner-permission={permission}
           data-tuner-gesture={needsGesture ? 'needed' : 'ready'}
           data-tuner-hz={reading?.frequency ? reading.frequency.toFixed(2) : ''}
           data-tuner-cents={reading?.cents != null ? reading.cents.toFixed(1) : ''}
@@ -603,9 +580,10 @@ export function TunerPage() {
             <div className="mt-2 w-full">
               <TunerMicGate
                 status={status}
-                needsGesture={needsGesture}
+                permission={permission}
                 onStart={() => {
-                  void startTuner({ fromGesture: true, force: true })
+                  markTunerGesture()
+                  enterTool('tuner', { force: true })
                 }}
               />
             </div>
@@ -760,9 +738,10 @@ export function TunerPage() {
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 px-3">
           <TunerMicGate
             status={status}
-            needsGesture={needsGesture}
+            permission={permission}
             onStart={() => {
-              void startTuner({ fromGesture: true, force: true })
+              markTunerGesture()
+              enterTool('tuner', { force: true })
             }}
           />
         </div>

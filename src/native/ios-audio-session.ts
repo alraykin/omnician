@@ -92,6 +92,20 @@ export async function requestNativeMicPermission(): Promise<NativeMicPermission>
   return micPermissionInFlight
 }
 
+/** Read-only mic permission. Does not show the iOS prompt. Web: granted so getUserMedia can ask. */
+export async function peekNativeMicPermission(): Promise<NativeMicPermission> {
+  const plugin = nativePlugin()
+  if (plugin?.getMicPermission) {
+    try {
+      return parseMicPermission(await plugin.getMicPermission())
+    } catch {
+      return 'undetermined'
+    }
+  }
+  if (!plugin?.requestMicPermission) return 'granted'
+  return 'undetermined'
+}
+
 export function canOpenAppSettings(): boolean {
   return nativePlugin()?.openAppSettings != null
 }

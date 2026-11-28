@@ -145,6 +145,7 @@ export function RhythmPage() {
   const location = useLocation()
   const navigate = useNavigate()
   const prefs = useMemo(() => loadRhythmPrefs(), [])
+  const rhythmActive = modeFromPath(location.pathname) !== null
   const mode: RhythmMode = modeFromPath(location.pathname) ?? prefs.mode
   const [bpm, setBpm] = useState(prefs.bpm)
   const [clickSound, setClickSound] = useState<ClickSoundId>(prefs.clickSound)
@@ -757,6 +758,12 @@ export function RhythmPage() {
       setPlaying(false)
     })
   }, [halt])
+
+  useEffect(() => {
+    if (rhythmActive) return
+    halt('leave-rhythm')
+    setPlaying(false)
+  }, [halt, rhythmActive])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

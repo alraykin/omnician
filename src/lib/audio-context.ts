@@ -324,10 +324,20 @@ export function restorePlaybackSessionAfterMic(): void {
   writeAudioSession('playback', true)
 }
 
-/** Stop mic hardware + capture graph and force .playback. Sync; tab switches must not await. */
+function parkCaptureContext(): void {
+  if (capture && contextState(capture) === 'running') {
+    try {
+      void capture.suspend()
+    } catch {
+      /* already closed */
+    }
+  }
+}
+
+/** Stop mic tracks and force .playback. Does not close AudioContext. Sync. */
 export function leaveCaptureForPlayback(): void {
   endLiveMicSessions()
-  closeCaptureContext()
+  parkCaptureContext()
   restorePlaybackSessionAfterMic()
 }
 
