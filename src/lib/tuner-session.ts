@@ -1,13 +1,14 @@
 import {
   adoptMicStream,
   beginCaptureFromGesture,
+  contextNeedsResume,
   disposeCaptureIfIdle,
   getCaptureAudioContext,
   markCaptureUsed,
   onHiddenReleaseCapture,
   releaseMicStream,
-  resumeCaptureAudioContext,
 } from '@/lib/audio-context'
+import { hasNativeAudioSessionPlugin } from '@/native/ios-audio-session'
 import { clampA4 } from '@/lib/custom-presets'
 import { analyzeFrequency, A4_HZ, rms } from '@/lib/notes'
 import {
@@ -125,6 +126,8 @@ let raf = 0
 let smooth: SmoothState = createSmoothState()
 let lastPublish = 0
 let lastTick = 0
+let emptySince = 0
+let emptyRetries = 0
 
 function pitchWorkletUrl(): string {
   const base = import.meta.env.BASE_URL.endsWith('/')
@@ -169,6 +172,9 @@ function exposeDebug(): void {
         deviceLabel: lastDeviceLabel,
         workletUrl: pitchWorkletUrl(),
         debug: snapshot.debug,
+        live: tracksAreLive(),
+        hz: snapshot.reading?.frequency ?? snapshot.debug.rawHz,
+        rms: snapshot.debug.rms,
       }
     },
   })
@@ -217,6 +223,7 @@ function applyNotch(node: BiquadFilterNode | null, hz: number | null): void {
 }
 
 function applyEstimate(hz: number, clarity: number, signal: number, now: number): void {
+  maybeRestartSilentNativeMic(signal, now)
   const heard = isReferenceToneLeak(hz, rejectHz, signal) ? 0 : hz
   const prev = lastTick || now
   lastTick = now
@@ -263,6 +270,7 @@ function teardown(nextStatus: TunerStatus | null): void {
   raf = 0
   lastPublish = 0
   lastTick = 0
+  emptySince = 0
   smooth = createSmoothState()
   engine = 'none'
   lastDeviceLabel = stream ? lastDeviceLabel : '—'
@@ -311,21 +319,17 @@ function teardown(nextStatus: TunerStatus | null): void {
 }
 
 async function resumeContext(): Promise<boolean> {
-  if (audio && audio.state !== 'closed') {
-    try {
-      if (audio.state === 'suspended' || (audio.state as string) === 'interrupted') {
-        await audio.resume()
-      }
-      if (audio.state === 'running') {
-        if (snapshot.needsGesture) emit({ needsGesture: false })
-        return true
-      }
-    } catch {
-      // fall through to playback resume
-    }
+  if (!audio || audio.state === 'closed') {
+    emit({ needsGesture: snapshot.status === 'listening' || snapshot.needsGesture })
+    return false
   }
-  const ok = await resumeCaptureAudioContext()
-  if (ok) {
+  try {
+    if (audio.state !== 'running') await audio.resume()
+  } catch {
+    emit({ needsGesture: true })
+    return false
+  }
+  if (audio.state === 'running') {
     if (snapshot.needsGesture) emit({ needsGesture: false })
     return true
   }
@@ -336,6 +340,38 @@ async function resumeContext(): Promise<boolean> {
 function tracksAreLive(): boolean {
   const track = stream?.getAudioTracks()[0]
   return Boolean(track && track.readyState === 'live')
+}
+
+function demoToneActive(): boolean {
+  if (typeof window === 'undefined') return false
+  const demoHz = Number(new URLSearchParams(window.location.search).get('demo'))
+  return Number.isFinite(demoHz) && demoHz > 20 && demoHz < 4000
+}
+
+/** Listening with a running graph and a live mic track (or the ?demo oscillator). */
+function micGraphIsLive(): boolean {
+  if (snapshot.status !== 'listening') return false
+  if (!audio || audio.state === 'closed') return false
+  if (engine !== 'worklet' && engine !== 'analyser') return false
+  if (demoToneActive()) return Boolean(oscillator)
+  return tracksAreLive()
+}
+
+function maybeRestartSilentNativeMic(signal: number, now: number): void {
+  if (!hasNativeAudioSessionPlugin()) return
+  if (pageCount <= 0 || snapshot.status !== 'listening') return
+  if (demoToneActive()) return
+  if (signal >= 0.001) {
+    emptySince = 0
+    emptyRetries = 0
+    return
+  }
+  if (!tracksAreLive()) return
+  if (!emptySince) emptySince = now
+  if (now - emptySince < 450 || emptyRetries >= 1) return
+  emptyRetries += 1
+  emptySince = 0
+  void startTuner({ force: true, fromGesture: lastStartHadGesture })
 }
 
 export function getTunerSnapshot(): TunerSnapshot {
@@ -379,12 +415,19 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
   const fromGesture = Boolean(options.fromGesture)
   if (fromGesture) lastStartHadGesture = true
 
-  if (!options.force && (snapshot.status === 'starting' || snapshot.status === 'listening')) {
+  const deadListening = snapshot.status === 'listening' && !micGraphIsLive()
+  const force = Boolean(options.force) || deadListening
+
+  if (!force && snapshot.status === 'starting') {
+    void resumeContext()
+    return
+  }
+  if (!force && micGraphIsLive()) {
     void resumeContext()
     return
   }
 
-  if (options.force) {
+  if (force) {
     teardown(null)
   }
 
@@ -460,6 +503,19 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
     }
 
     stream = adoptMicStream(nextStream)
+    // Session category changes interrupt WKWebView AudioContext. Resume the
+    // capture graph on this (now playAndRecord) session before connecting.
+    ctx = getCaptureAudioContext()
+    audio = ctx
+    try {
+      if (contextNeedsResume(ctx) || ctx.state !== 'running') await ctx.resume()
+    } catch {
+      try {
+        await ctx.resume()
+      } catch {
+        /* pointerdown / beginTunerFromTap will retry */
+      }
+    }
     const track = nextStream.getAudioTracks()[0]
     const trackRate = captureSampleRate(nextStream)
     lastChannelCount = captureChannelCount(nextStream)
@@ -496,7 +552,7 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
     try {
       await ctx.resume()
     } catch {
-      await resumeCaptureAudioContext()
+      /* gesture resume is best-effort; needsGesture is set below */
     }
   }
 
@@ -596,22 +652,15 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
 export async function resumeTuner(): Promise<void> {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
 
-  const resumed = await resumeContext()
+  if (pageCount <= 0) return
 
-  if (snapshot.status === 'listening') {
-    const demoHz = Number(new URLSearchParams(window.location.search).get('demo'))
-    const useDemo = Number.isFinite(demoHz) && demoHz > 20 && demoHz < 4000
-    if (!useDemo && !tracksAreLive()) {
-      await startTuner({ force: true, fromGesture: lastStartHadGesture })
-      return
-    }
+  if (micGraphIsLive()) {
+    const resumed = await resumeContext()
     if (!resumed) emit({ needsGesture: true })
     return
   }
 
-  if (pageCount > 0 && (snapshot.status === 'idle' || snapshot.status === 'error')) {
-    await startTuner({ fromGesture: lastStartHadGesture })
-  }
+  await startTuner({ force: true, fromGesture: lastStartHadGesture })
 }
 
 export function primeTuner(): void {
@@ -625,21 +674,32 @@ export function beginTunerFromTap(): void {
     orphanTimer = 0
     if (pageCount === 0) stopTuner()
   }, ORPHAN_PRIME_MS)
-  if (snapshot.status === 'starting' || snapshot.status === 'listening') {
+  if (micGraphIsLive()) {
     void resumeContext()
     return
   }
+  const restart = snapshot.status === 'starting' || snapshot.status === 'listening'
   const micPromise = requestRawMic(preferredDeviceId)
-  void startTuner({ fromGesture: true, streamPromise: micPromise })
+  void startTuner({ fromGesture: true, force: restart, streamPromise: micPromise })
 }
 
 export function enterTunerPage(): void {
   pageCount += 1
+  emptyRetries = 0
+  emptySince = 0
   if (orphanTimer) {
     window.clearTimeout(orphanTimer)
     orphanTimer = 0
   }
-  void startTuner({ fromGesture: lastStartHadGesture })
+  if (micGraphIsLive()) {
+    void resumeContext()
+    return
+  }
+  if (snapshot.status === 'starting') return
+  void startTuner({
+    fromGesture: lastStartHadGesture,
+    force: snapshot.status === 'listening',
+  })
 }
 
 export function leaveTunerPage(): void {

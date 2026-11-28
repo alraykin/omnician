@@ -2,6 +2,7 @@ import { audioEventLog, noteAudioEvent, resetAudioEventsForTests } from '@/lib/a
 import { isNativeApp } from '@/lib/native-origin'
 import {
   applyNativeAudioSession,
+  awaitNativePlayAndRecord,
   listenNativeSession,
   pullNativeAudioSession,
   resetNativeAudioSessionForTests,
@@ -503,6 +504,18 @@ export function prepareCaptureFromGesture(): void {
   claimPlayAndRecordSessionFromGesture()
 }
 
+/**
+ * Finish the native playAndRecord + setActive write kicked off from the tap,
+ * then resume capture. Call this after prepareCaptureFromGesture() and before
+ * getUserMedia — never the other way around on iOS.
+ */
+export async function awaitPlayAndRecordForMic(): Promise<void> {
+  await awaitNativePlayAndRecord()
+  if (capture && contextState(capture) !== 'closed') {
+    await resumeCtx(capture)
+  }
+}
+
 export function getCaptureAudioContext(): AudioContext {
   if (capture && contextState(capture) !== 'closed') return capture
   claimPlayAndRecordSessionFromGesture()
@@ -805,6 +818,10 @@ function exposeAudioDebug(): void {
 function resumeAfterNativeInterruption(event: string): void {
   noteAudioEvent(`av ${event}`)
   if (event !== 'interrupt-ended' && event !== 'interrupt-resume') return
+  if (capture && contextNeedsResume(capture)) {
+    noteAudioEvent('capture resume after interrupt')
+    void capture.resume().catch((error) => noteAudioError(error, 'capture.interrupt-resume'))
+  }
   if (holdPlaybackSuspended) return
   if (!playback) return
   noteAudioEvent('ctx resume after interrupt')

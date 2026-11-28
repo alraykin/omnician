@@ -39,6 +39,7 @@ export function TunerTarget({ cents, inTune, active }: TunerTargetProps) {
       if (ball) {
         const offset = (shownRef.current / 50) * REACH * 100
         ball.style.left = `${50 + offset}%`
+        ball.dataset.tunerCents = shownRef.current.toFixed(1)
       }
 
       raf = requestAnimationFrame(tick)

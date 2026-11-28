@@ -1962,6 +1962,7 @@ function TransportDock({
             playing && 'border-white/15 bg-[#141A28] text-white hover:bg-[#1A2033]',
           )}
           data-transport="play"
+          data-transport-playing={playing ? '1' : '0'}
           {...activateOnPointer(onToggle)}
         >
           {playing ? <Square className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}

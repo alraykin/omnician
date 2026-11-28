@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 
 import {
   applyNativeAudioSession,
+  awaitNativePlayAndRecord,
   flushNativeAudioSessionForTests,
   installNativeAudioPluginForTests,
   peekNativeAudioSession,
@@ -242,6 +243,21 @@ assert.ok(playTap.indexOf('preparePlaybackFromGesture()') < playTap.indexOf('wai
 
 const mic = readFileSync(new URL('../src/lib/mic-capture.ts', import.meta.url), 'utf8')
 assert.match(mic, /prepareCaptureFromGesture\(\)/)
+assert.match(mic, /awaitPlayAndRecordForMic\(\)/)
+const prepAt = mic.indexOf('prepareCaptureFromGesture()')
+const waitAt = mic.indexOf('await awaitPlayAndRecordForMic()')
+const gumAt = mic.indexOf('mediaDevices.getUserMedia')
+assert.ok(prepAt > 0 && waitAt > prepAt, 'native playAndRecord must be claimed before waiting')
+assert.ok(gumAt > waitAt, 'getUserMedia must wait until playAndRecord is active')
+
+const tunerSrc = readFileSync(new URL('../src/lib/tuner-session.ts', import.meta.url), 'utf8')
+assert.match(tunerSrc, /micGraphIsLive/)
+assert.match(tunerSrc, /await ctx\.resume\(\)/)
+assert.match(tunerSrc, /leaveTunerPage/)
+assert.match(tunerSrc, /disposeCaptureIfIdle/)
+assert.match(src, /awaitPlayAndRecordForMic/)
+assert.match(src, /capture resume after interrupt/)
+assert.match(nativeSession, /awaitNativePlayAndRecord/)
 
 const tone = readFileSync(new URL('../src/lib/reference-tone.ts', import.meta.url), 'utf8')
 assert.match(tone, /getSharedAudioContext\(\)/)
@@ -319,6 +335,37 @@ nativeCalls.length = 0
 assert.equal(applyNativeAudioSession('playback'), true, 'confirmed redundant playback may skip')
 await flushNativeAudioSessionForTests()
 assert.deepEqual(nativeCalls, [])
+resetNativeAudioSessionForTests()
+
+nativeCalls.length = 0
+let gumSaw: string[] = []
+installNativeAudioPluginForTests({
+  async setSession({ category }) {
+    nativeCalls.push(`start:${category}`)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    nativeCalls.push(`done:${category}`)
+    return { category, options: 'defaultToSpeaker,allowBluetooth,allowBluetoothA2DP', otherAudioPlaying: false }
+  },
+  async getSession() {
+    const last = nativeCalls.filter((row) => row.startsWith('done:')).at(-1)
+    return {
+      category: last?.slice(5) ?? 'playback',
+      options: 'none',
+      otherAudioPlaying: false,
+    }
+  },
+})
+applyNativeAudioSession('playback')
+await flushNativeAudioSessionForTests()
+nativeCalls.length = 0
+applyNativeAudioSession('play-and-record')
+const gum = (async () => {
+  await awaitNativePlayAndRecord()
+  gumSaw = nativeCalls.slice()
+})()
+await gum
+assert.ok(gumSaw.includes('done:playAndRecord'), 'Tuner must not open the mic before playAndRecord is active')
+assert.equal(peekNativeAudioSession()?.category, 'playAndRecord')
 resetNativeAudioSessionForTests()
 
 assert.match(rhythm, /publishNowPlaying/)

@@ -473,6 +473,9 @@ export function TunerPage() {
           aria-live="polite"
           data-tuner-status={status}
           data-tuner-gesture={needsGesture ? 'needed' : 'ready'}
+          data-tuner-hz={reading?.frequency ? reading.frequency.toFixed(2) : ''}
+          data-tuner-cents={reading?.cents != null ? reading.cents.toFixed(1) : ''}
+          data-tuner-note-name={reading ? `${reading.sharpName}${reading.octave}` : ''}
           data-all-tuned={celebrate ? '1' : '0'}
           data-tuned-count={tunedIds.size}
         >

@@ -76,6 +76,7 @@ export function FoldPlayButton({
       type="button"
       data-transport="play"
       data-fold-play
+      data-transport-playing={playing ? '1' : '0'}
       {...activateOnPointer(onToggle)}
       className={cn(
         'flex h-[52px] min-h-10 w-full items-center justify-center gap-2 rounded-full text-base font-semibold touch-manipulation',

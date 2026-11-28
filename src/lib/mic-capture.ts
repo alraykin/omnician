@@ -1,5 +1,6 @@
 import {
   adoptMicStream,
+  awaitPlayAndRecordForMic,
   getCaptureAudioContext,
   prepareCaptureFromGesture,
   resumeCaptureAudioContext,
@@ -86,7 +87,11 @@ export async function requestRawMic(deviceId?: string | null): Promise<MediaStre
     throw Object.assign(new Error('NO_MIC_API'), { code: 'unavailable' })
   }
 
+  // Claim play-and-record in this turn, then wait until AVAudioSession is
+  // .playAndRecord *and active*. iOS getUserMedia under leftover .playback
+  // returns live tracks that stay silent, and the tuner would never retry.
   prepareCaptureFromGesture()
+  await awaitPlayAndRecordForMic()
 
   const preferred = deviceId ?? loadInputDeviceId()
   const attempts: MediaStreamConstraints[] = [

@@ -8,7 +8,8 @@ import UIKit
 /// Click/Drums still play through WKWebView Web Audio.
 ///
 /// `.playback` (mixWithOthers off) while Click/Drums run so we are the Now
-/// Playing app. `.playAndRecord` only while the tuner mic is live.
+/// Playing app. Tuner JS must `setSession(playAndRecord)` and wait before
+/// getUserMedia — `.playback` yields silent live tracks on iPhone.
 /// JS sets MediaMetadata title "Omnician" so WebKit does not publish the
 /// webview origin ("localhost").
 @objc(OmnicianAudioPlugin)
@@ -47,12 +48,15 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func setSession(_ call: CAPPluginCall) {
         let name = call.getString("category") ?? "playback"
         let panr = name == "playAndRecord" || name == "play-and-record"
-        do {
-            try Self.activate(playAndRecord: panr)
-            call.resolve(Self.sessionSnapshot())
-        } catch {
-            call.reject("Failed to set AVAudioSession", nil, error)
+        let work = {
+            do {
+                try Self.activate(playAndRecord: panr)
+                call.resolve(Self.sessionSnapshot())
+            } catch {
+                call.reject("Failed to set AVAudioSession", nil, error)
+            }
         }
+        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
 
     @objc func getSession(_ call: CAPPluginCall) {
@@ -95,21 +99,30 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         playAndRecord = panr
         let session = AVAudioSession.sharedInstance()
         let category: AVAudioSession.Category = panr ? .playAndRecord : .playback
+        // Tuner: speaker + BT headphones (A2DP) + BT headsets (HFP). Measurement
+        // mode skips voice AGC so McLeod sees the real input level.
         let options: AVAudioSession.CategoryOptions = panr
-            ? [.defaultToSpeaker, .allowBluetoothA2DP]
+            ? [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
             : []
+        let mode: AVAudioSession.Mode = panr ? .measurement : .default
         // Re-setting the category while WKWebView Web Audio is running
         // interrupts the AudioContext after a couple of hits.
-        let needsCategory = session.category != category || session.categoryOptions != options
+        let needsCategory = session.category != category
+            || session.categoryOptions != options
+            || session.mode != mode
         if needsCategory {
             if panr {
-                try session.setCategory(.playAndRecord, mode: .default, options: options)
+                // Leave .playback fully before the mic. setCategory(.playAndRecord)
+                // on an active .playback session leaves WKWebView getUserMedia silent.
+                try? session.setActive(false)
+                try session.setCategory(.playAndRecord, mode: .measurement, options: options)
             } else {
                 try session.setCategory(.playback, mode: .default, options: [])
             }
             emitSession("setCategory-\(shortCategory(category))")
         }
         try session.setActive(true)
+        emitSession("setActive-\(shortCategory(session.category))")
     }
 
     static func publishNowPlaying(title: String, subtitle: String, playing: Bool) {
@@ -177,6 +190,7 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         var names: [String] = []
         if options.contains(.mixWithOthers) { names.append("mixWithOthers") }
         if options.contains(.defaultToSpeaker) { names.append("defaultToSpeaker") }
+        if options.contains(.allowBluetooth) { names.append("allowBluetooth") }
         if options.contains(.allowBluetoothA2DP) { names.append("allowBluetoothA2DP") }
         if options.contains(.duckOthers) { names.append("duckOthers") }
         return names.isEmpty ? "none" : names.joined(separator: ",")

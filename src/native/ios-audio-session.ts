@@ -48,9 +48,51 @@ export function installNativeAudioPluginForTests(plugin: NativeAudioPlugin | nul
   testPlugin = plugin
 }
 
+/** True when OmnicianAudio.setSession is available (Capacitor or a test fake). */
+export function hasNativeAudioSessionPlugin(): boolean {
+  return nativePlugin()?.setSession != null
+}
+
 /** Resolves after the latest native setSession write (or skip) has finished. */
 export async function waitNativeAudioSession(): Promise<void> {
   await applyChain.catch(() => undefined)
+}
+
+async function pullNativeSessionSnapshot(): Promise<void> {
+  const plugin = nativePlugin()
+  if (!plugin?.getSession) return
+  try {
+    const row = await plugin.getSession()
+    if (row && typeof row === 'object' && 'category' in row) {
+      lastNativeSession = row as NativeSessionSnapshot
+    }
+  } catch {
+    /* overlay / tests */
+  }
+}
+
+/**
+ * Tuner/Listen: the native session must already be playAndRecord *and active*
+ * before WKWebView getUserMedia. A leftover Click .playback category yields
+ * live tracks with no samples.
+ */
+export async function awaitNativePlayAndRecord(): Promise<boolean> {
+  if (!hasNativeAudioSessionPlugin()) {
+    await waitNativeAudioSession()
+    return true
+  }
+  if (lastAskedCategory !== 'playAndRecord') {
+    applyNativeAudioSession('play-and-record')
+  }
+  await waitNativeAudioSession()
+  if (lastNativeSession?.category === 'playAndRecord') return true
+  await pullNativeSessionSnapshot()
+  if (lastNativeSession?.category === 'playAndRecord') return true
+  applyNativeAudioSession('play-and-record')
+  await waitNativeAudioSession()
+  if (lastNativeSession?.category === 'playAndRecord') return true
+  await pullNativeSessionSnapshot()
+  return lastNativeSession?.category === 'playAndRecord'
 }
 
 export async function flushNativeAudioSessionForTests(): Promise<void> {
