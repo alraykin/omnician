@@ -5,6 +5,7 @@ import {
   prepareCaptureFromGesture,
   resumeCaptureAudioContext,
 } from '@/lib/audio-context'
+import { requestNativeMicPermission } from '@/native/ios-audio-session'
 
 type ChromeAudioTrack = MediaTrackConstraints & {
   googEchoCancellation?: boolean
@@ -87,9 +88,12 @@ export async function requestRawMic(deviceId?: string | null): Promise<MediaStre
     throw Object.assign(new Error('NO_MIC_API'), { code: 'unavailable' })
   }
 
-  // Claim play-and-record in this turn, then wait until AVAudioSession is
-  // .playAndRecord *and active*. iOS getUserMedia under leftover .playback
-  // returns live tracks that stay silent, and the tuner would never retry.
+  // Native iOS prompt first — WKWebView getUserMedia often never asks.
+  // Then claim play-and-record and wait until it is active before GUM.
+  const nativePerm = await requestNativeMicPermission()
+  if (nativePerm === 'denied') {
+    throw Object.assign(new Error('MIC_DENIED'), { name: 'NotAllowedError' })
+  }
   prepareCaptureFromGesture()
   await awaitPlayAndRecordForMic()
 

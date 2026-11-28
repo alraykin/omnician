@@ -7,6 +7,7 @@ import {
   flushNativeAudioSessionForTests,
   installNativeAudioPluginForTests,
   peekNativeAudioSession,
+  requestNativeMicPermission,
   resetNativeAudioSessionForTests,
 } from '../src/native/ios-audio-session.ts'
 import {
@@ -103,6 +104,8 @@ assert.match(claimFn.slice(nativeGuard, htmlUnlock), /return/)
 const nativeSession = readFileSync(new URL('../src/native/ios-audio-session.ts', import.meta.url), 'utf8')
 assert.match(nativeSession, /kind === 'play-and-record' \? 'playAndRecord' : 'playback'/)
 assert.match(nativeSession, /setNowPlaying/)
+assert.match(nativeSession, /requestNativeMicPermission/)
+assert.match(nativeSession, /openOmnicianAppSettings/)
 
 const rhythmSrc = readFileSync(new URL('../src/lib/rhythm-audio.ts', import.meta.url), 'utf8')
 assert.doesNotMatch(rhythmSrc, /document\.createElement\(\s*['"]audio['"]/)
@@ -367,6 +370,15 @@ await gum
 assert.ok(gumSaw.includes('done:playAndRecord'), 'Tuner must not open the mic before playAndRecord is active')
 assert.equal(peekNativeAudioSession()?.category, 'playAndRecord')
 resetNativeAudioSessionForTests()
+
+installNativeAudioPluginForTests({
+  async requestMicPermission() {
+    return { status: 'denied', granted: false }
+  },
+})
+assert.equal(await requestNativeMicPermission(), 'denied')
+resetNativeAudioSessionForTests()
+assert.equal(await requestNativeMicPermission(), 'granted', 'web without the plugin must not block getUserMedia')
 
 assert.match(rhythm, /publishNowPlaying/)
 assert.match(rhythm, /bindNowPlayingTransport/)

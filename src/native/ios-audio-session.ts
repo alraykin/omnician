@@ -14,9 +14,19 @@ export type NativeSessionSnapshot = {
   nowPlaying?: boolean
 }
 
+export type NativeMicPermission = 'granted' | 'denied' | 'undetermined'
+
+type NativeMicPermissionRow = {
+  status?: NativeMicPermission | string
+  granted?: boolean
+}
+
 type NativeAudioPlugin = {
   setSession?: (options: { category: 'playback' | 'playAndRecord' }) => Promise<NativeSessionSnapshot | unknown>
   getSession?: () => Promise<NativeSessionSnapshot>
+  requestMicPermission?: () => Promise<NativeMicPermissionRow>
+  getMicPermission?: () => Promise<NativeMicPermissionRow>
+  openAppSettings?: () => Promise<{ ok?: boolean }>
   setNowPlaying?: (options: { title: string; subtitle: string; playing: boolean; artworkUrl?: string }) => Promise<unknown>
   clearNowPlaying?: () => Promise<unknown>
   decodeSample?: (options: { base64: string; ext?: string }) => Promise<NativeDecodedSample>
@@ -51,6 +61,50 @@ export function installNativeAudioPluginForTests(plugin: NativeAudioPlugin | nul
 /** True when OmnicianAudio.setSession is available (Capacitor or a test fake). */
 export function hasNativeAudioSessionPlugin(): boolean {
   return nativePlugin()?.setSession != null
+}
+
+function parseMicPermission(row: NativeMicPermissionRow | undefined, grantedFallback?: boolean): NativeMicPermission {
+  const status = typeof row?.status === 'string' ? row.status : ''
+  if (status === 'granted' || status === 'denied' || status === 'undetermined') return status
+  if (typeof row?.granted === 'boolean') return row.granted ? 'granted' : 'denied'
+  if (grantedFallback === true) return 'granted'
+  if (grantedFallback === false) return 'denied'
+  return 'undetermined'
+}
+
+let micPermissionInFlight: Promise<NativeMicPermission> | null = null
+
+/**
+ * Native iOS record-permission prompt (NSMicrophoneUsageDescription).
+ * No-ops as granted on web so the browser can prompt via getUserMedia.
+ */
+export async function requestNativeMicPermission(): Promise<NativeMicPermission> {
+  const plugin = nativePlugin()
+  if (!plugin?.requestMicPermission) return 'granted'
+  if (micPermissionInFlight) return micPermissionInFlight
+  micPermissionInFlight = plugin
+    .requestMicPermission()
+    .then((row) => parseMicPermission(row))
+    .catch(() => 'undetermined' as const)
+    .finally(() => {
+      micPermissionInFlight = null
+    })
+  return micPermissionInFlight
+}
+
+export function canOpenAppSettings(): boolean {
+  return nativePlugin()?.openAppSettings != null
+}
+
+export async function openOmnicianAppSettings(): Promise<boolean> {
+  const plugin = nativePlugin()
+  if (!plugin?.openAppSettings) return false
+  try {
+    const row = await plugin.openAppSettings()
+    return row?.ok !== false
+  } catch {
+    return false
+  }
 }
 
 /** Resolves after the latest native setSession write (or skip) has finished. */

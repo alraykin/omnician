@@ -8,6 +8,7 @@ const config: CapacitorConfig = {
   ios: {
     backgroundColor: '#0B0F1A',
     contentInset: 'never',
+    // Secure origin for WKWebView getUserMedia (Omnician://localhost).
     scheme: 'Omnician',
   },
 }

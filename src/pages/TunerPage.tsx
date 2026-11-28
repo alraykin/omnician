@@ -12,6 +12,7 @@ import { Headstock } from '@/components/tuner/Headstock'
 import { LayoutStylePill } from '@/components/tuner/InlineHeadstock'
 import { InputPicker } from '@/components/tuner/InputPicker'
 import { TunerDebugOverlay } from '@/components/tuner/TunerDebugOverlay'
+import { TunerMicGate } from '@/components/tuner/TunerMicGate'
 import { TunerTarget } from '@/components/tuner/TunerTarget'
 import { TuningSheet } from '@/components/tuner/TuningSheet'
 import { useCustomTunings } from '@/hooks/useCustomTunings'
@@ -586,16 +587,28 @@ export function TunerPage() {
             </div>
           </div>
 
-          <p
-            data-tuner-hint
-            className={cn(
-              'mt-2 text-center text-xs leading-5 sm:min-h-8 sm:text-sm sm:leading-6',
-              coverRail && 'mt-0.5 truncate sm:min-h-0',
-              needsGesture || status === 'denied' ? 'text-slate-500' : 'text-slate-400',
-            )}
-          >
-            {statusMessage(status, live, instrumentMode, autoString, needsGesture)}
-          </p>
+          {status === 'listening' && !needsGesture ? (
+            <p
+              data-tuner-hint
+              className={cn(
+                'mt-2 text-center text-xs leading-5 sm:min-h-8 sm:text-sm sm:leading-6',
+                coverRail && 'mt-0.5 truncate sm:min-h-0',
+                'text-slate-400',
+              )}
+            >
+              {statusMessage(status, live, instrumentMode, autoString, needsGesture)}
+            </p>
+          ) : (
+            <div className="mt-2 w-full">
+              <TunerMicGate
+                status={status}
+                needsGesture={needsGesture}
+                onStart={() => {
+                  void startTuner({ fromGesture: true, force: true })
+                }}
+              />
+            </div>
+          )}
           <div className="w-full">
             {showDebug ? <TunerDebugOverlay debug={debug} /> : null}
           </div>
@@ -742,6 +755,18 @@ export function TunerPage() {
         />
       ) : null}
 
+      {tunerFold === 'book' || tunerFold === 'laptop' ? (
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-[95] px-3">
+          <TunerMicGate
+            status={status}
+            needsGesture={needsGesture}
+            onStart={() => {
+              void startTuner({ fromGesture: true, force: true })
+            }}
+          />
+        </div>
+      ) : null}
+
       {editor !== null ? (
         <CustomPresetEditor
           draft={
@@ -862,17 +887,17 @@ function statusMessage(
   needsGesture: boolean,
 ): string {
   if (status === 'denied') {
-    return 'Microphone is blocked. Allow the mic for this site in your browser or phone Settings, then tap anywhere to try again.'
+    return 'Turn on Microphone for Omnician in iPhone Settings'
   }
   if (status === 'unavailable') {
     return 'Omnician could not find a microphone, or this page is not using a secure (https) connection.'
   }
   if (status === 'error') {
-    return 'Something went wrong starting the tuner. Close other apps using the mic, then tap anywhere to try again.'
+    return 'Microphone is off — tap to allow'
   }
-  if (status === 'starting') return 'Asking for microphone access…'
+  if (status === 'starting') return 'Allow the microphone if iPhone asks'
   if (needsGesture || status === 'idle') {
-    return 'Tap anywhere to start listening'
+    return 'Microphone is off — tap to allow'
   }
   if (status === 'listening' && !live) return 'Play a note…'
   if (instrumentMode && autoString) {

@@ -19,6 +19,9 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "setSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getSession", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "requestMicPermission", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getMicPermission", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openAppSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setNowPlaying", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearNowPlaying", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "decodeSample", returnType: CAPPluginReturnPromise)
@@ -61,6 +64,74 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func getSession(_ call: CAPPluginCall) {
         call.resolve(Self.sessionSnapshot())
+    }
+
+    @objc func getMicPermission(_ call: CAPPluginCall) {
+        let status = Self.micPermissionStatus()
+        call.resolve(["status": status, "granted": status == "granted"])
+    }
+
+    /// Shows the iOS system microphone prompt (NSMicrophoneUsageDescription).
+    /// WKWebView getUserMedia does not always request this on its own.
+    @objc func requestMicPermission(_ call: CAPPluginCall) {
+        let finish: (Bool) -> Void = { granted in
+            let work = {
+                let status = granted ? "granted" : Self.micPermissionStatus()
+                call.resolve([
+                    "status": status == "undetermined" && !granted ? "denied" : status,
+                    "granted": granted,
+                ])
+            }
+            if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+        }
+        let status = Self.micPermissionStatus()
+        if status == "granted" {
+            finish(true)
+            return
+        }
+        if status == "denied" {
+            finish(false)
+            return
+        }
+        if #available(iOS 17.0, *) {
+            AVAudioApplication.requestRecordPermission { granted in
+                finish(granted)
+            }
+        } else {
+            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                finish(granted)
+            }
+        }
+    }
+
+    @objc func openAppSettings(_ call: CAPPluginCall) {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else {
+            call.reject("no settings url")
+            return
+        }
+        let work = {
+            UIApplication.shared.open(url, options: [:]) { ok in
+                call.resolve(["ok": ok])
+            }
+        }
+        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+    }
+
+    static func micPermissionStatus() -> String {
+        if #available(iOS 17.0, *) {
+            switch AVAudioApplication.shared.recordPermission {
+            case .granted: return "granted"
+            case .denied: return "denied"
+            case .undetermined: return "undetermined"
+            @unknown default: return "undetermined"
+            }
+        }
+        switch AVAudioSession.sharedInstance().recordPermission {
+        case .granted: return "granted"
+        case .denied: return "denied"
+        case .undetermined: return "undetermined"
+        @unknown default: return "undetermined"
+        }
     }
 
     @objc func setNowPlaying(_ call: CAPPluginCall) {

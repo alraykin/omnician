@@ -8,7 +8,7 @@ import {
   onHiddenReleaseCapture,
   releaseMicStream,
 } from '@/lib/audio-context'
-import { hasNativeAudioSessionPlugin } from '@/native/ios-audio-session'
+import { hasNativeAudioSessionPlugin, requestNativeMicPermission } from '@/native/ios-audio-session'
 import { clampA4 } from '@/lib/custom-presets'
 import { analyzeFrequency, A4_HZ, rms } from '@/lib/notes'
 import {
@@ -459,6 +459,19 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
   const demoHz = Number(new URLSearchParams(window.location.search).get('demo'))
   const useDemo = Number.isFinite(demoHz) && demoHz > 20 && demoHz < 4000
 
+  if (!useDemo) {
+    const nativePerm = await requestNativeMicPermission()
+    if (sessionId !== session) return
+    if (nativePerm === 'denied') {
+      emit({ status: 'denied', reading: null, needsGesture: false })
+      return
+    }
+    if (nativePerm === 'undetermined' && !fromGesture && !lastStartHadGesture) {
+      emit({ status: 'idle', reading: null, needsGesture: true })
+      return
+    }
+  }
+
   let source: AudioNode
   if (useDemo) {
     const osc = ctx.createOscillator()
@@ -669,6 +682,7 @@ export function primeTuner(): void {
 
 export function beginTunerFromTap(): void {
   primeTuner()
+  void requestNativeMicPermission()
   if (orphanTimer) window.clearTimeout(orphanTimer)
   orphanTimer = window.setTimeout(() => {
     orphanTimer = 0

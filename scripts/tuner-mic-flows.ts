@@ -136,6 +136,11 @@ async function launchWithSine(hz: number): Promise<{ browser: Browser; wav: stri
 
 const micSrc = readFileSync(new URL('../src/lib/mic-capture.ts', import.meta.url), 'utf8')
 assert.match(micSrc, /awaitPlayAndRecordForMic/)
+assert.match(micSrc, /requestNativeMicPermission/)
+assert.ok(
+  micSrc.indexOf('requestNativeMicPermission()') < micSrc.indexOf('mediaDevices.getUserMedia'),
+  'native mic permission must run before getUserMedia',
+)
 assert.ok(
   micSrc.indexOf('await awaitPlayAndRecordForMic()') < micSrc.indexOf('mediaDevices.getUserMedia'),
   'iOS getUserMedia must wait for playAndRecord',
@@ -146,6 +151,10 @@ assert.match(sessionSrc, /awaitNativePlayAndRecord/)
 assert.match(sessionSrc, /playAndRecord/)
 
 const pluginSrc = readFileSync(new URL('../ios/App/App/OmnicianAudioPlugin.swift', import.meta.url), 'utf8')
+assert.match(pluginSrc, /requestMicPermission/)
+assert.match(pluginSrc, /AVAudioApplication\.requestRecordPermission/)
+assert.match(pluginSrc, /requestRecordPermission/)
+assert.match(pluginSrc, /openSettingsURLString/)
 assert.match(pluginSrc, /setActive\(false\)/)
 assert.match(pluginSrc, /\.measurement/)
 assert.match(pluginSrc, /\.defaultToSpeaker/)
@@ -158,7 +167,19 @@ assert.match(
   /<key>NSMicrophoneUsageDescription<\/key>\s*<string>Omnician uses the microphone to tune your instrument\.<\/string>/,
 )
 
+const gateSrc = readFileSync(new URL('../src/components/tuner/TunerMicGate.tsx', import.meta.url), 'utf8')
+assert.match(gateSrc, /data-tuner-start/)
+assert.match(gateSrc, /Turn on Microphone for Omnician in iPhone Settings/)
+assert.match(gateSrc, /Microphone is off — tap to allow/)
+assert.match(gateSrc, /data-tuner-open-settings/)
+
+const bridgeSrc = readFileSync(new URL('../ios/App/App/OmnicianBridgeViewController.swift', import.meta.url), 'utf8')
+assert.match(bridgeSrc, /requestMediaCapturePermissionFor/)
+assert.match(bridgeSrc, /decisionHandler\(\.grant\)/)
+assert.match(bridgeSrc, /allowsInlineMediaPlayback = true/)
+
 const tunerSrc = readFileSync(new URL('../src/lib/tuner-session.ts', import.meta.url), 'utf8')
+assert.match(tunerSrc, /requestNativeMicPermission/)
 assert.match(tunerSrc, /micGraphIsLive/)
 assert.match(tunerSrc, /force: snapshot.status === 'listening'/)
 assert.match(tunerSrc, /disposeCaptureIfIdle/)
