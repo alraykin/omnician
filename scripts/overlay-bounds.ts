@@ -105,7 +105,11 @@ const overlayFiles = [
 
 for (const rel of overlayFiles) {
   const src = readFileSync(new URL(rel, import.meta.url), 'utf8')
-  assert.match(src, /data-overlay-host|OverlayHost/, `${rel} must use OverlayHost / data-overlay-host`)
+  assert.match(
+    src,
+    /data-overlay-host|OverlayHost|ToolBodyPortal/,
+    `${rel} must use OverlayHost / data-overlay-host / ToolBodyPortal`,
+  )
 }
 
 const page = readFileSync(new URL('../src/pages/RhythmPage.tsx', import.meta.url), 'utf8')
@@ -118,7 +122,7 @@ assert.match(page, /whitespace-normal break-words/)
 assert.match(page, /flex-wrap items-center/)
 
 const header = readFileSync(new URL('../src/components/SheetClose.tsx', import.meta.url), 'utf8')
-assert.match(header, /createPortal/)
+assert.match(header, /ToolBodyPortal/)
 assert.match(header, /z-\[90\]/)
 assert.match(header, /OVERLAY_HOST_Z_CLASS/)
 assert.match(readFileSync(new URL('../src/components/fold/FoldShell.tsx', import.meta.url), 'utf8'), /z-\[82\]/)

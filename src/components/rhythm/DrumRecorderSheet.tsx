@@ -12,8 +12,6 @@ import {
   type ReactNode,
   type TouchEvent as ReactTouchEvent,
 } from 'react'
-import { createPortal } from 'react-dom'
-
 import { OverlayHost, SheetHeader } from '@/components/SheetClose'
 import { DrumPadIcon } from '@/components/rhythm/DrumPadIcon'
 import { Button } from '@/components/ui/button'
@@ -23,6 +21,7 @@ import {
   type TransportClock,
 } from '@/hooks/useRhythmEngine'
 import { preparePlaybackFromGesture } from '@/lib/audio-context'
+import { useToolVisible } from '@/lib/tool-visibility'
 import {
   DRUM_PAD_SLOTS,
   QUANTIZE_CHIPS,
@@ -133,6 +132,7 @@ export function DrumRecorderSheet({
   onClickOn,
   demo,
 }: DrumRecorderSheetProps) {
+  const toolVisible = useToolVisible()
   const playhead = usePlayhead(playheadStore)
   const barsCount = bars.length
   const shownBarIndex = Math.min(
@@ -293,7 +293,7 @@ export function DrumRecorderSheet({
   }, [onLoop, onLoopRef])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !toolVisible) return
     const frame = document.querySelector<HTMLElement>('[data-app-frame]')
     const html = document.documentElement
     const body = document.body
@@ -321,10 +321,10 @@ export function DrumRecorderSheet({
         frame.style.pointerEvents = prev.framePointer
       }
     }
-  }, [open])
+  }, [open, toolVisible])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !toolVisible) return
     const blockOutside = (event: Event) => {
       const root = overlayRef.current
       const node = event.target
@@ -341,10 +341,10 @@ export function DrumRecorderSheet({
       document.removeEventListener('touchstart', blockOutside, opts)
       document.removeEventListener('click', blockOutside, opts)
     }
-  }, [open])
+  }, [open, toolVisible])
 
   useLayoutEffect(() => {
-    if (!open) return
+    if (!open || !toolVisible) return
     const root = overlayRef.current
     if (!root) return
     const blockGhost = (event: TouchEvent) => {
@@ -358,7 +358,7 @@ export function DrumRecorderSheet({
     }
     root.addEventListener('touchstart', blockGhost, { passive: false })
     return () => root.removeEventListener('touchstart', blockGhost)
-  }, [open])
+  }, [open, toolVisible])
 
   const undoPass = useCallback(() => {
     const prev = undoStack.current.pop()
@@ -413,7 +413,7 @@ export function DrumRecorderSheet({
   }
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !toolVisible) return
     const down = (event: KeyboardEvent) => {
       if (event.repeat) return
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
@@ -461,9 +461,9 @@ export function DrumRecorderSheet({
       window.removeEventListener('keyup', up)
       held.current.clear()
     }
-  }, [onClose, open, requestRecord, startAsk, strike, undoPass])
+  }, [onClose, open, requestRecord, startAsk, strike, toolVisible, undoPass])
 
-  if (!open || !bar) return null
+  if (!open || !toolVisible || !bar) return null
 
   const extraVoices = new Set<VoiceId>([
     ...thisPass.current.map((hit) => hit.voice),
@@ -489,7 +489,7 @@ export function DrumRecorderSheet({
     event.stopPropagation()
   }
 
-  const sheet = (
+  return (
     <OverlayHost
       ref={overlayRef}
       stretch
@@ -758,8 +758,6 @@ export function DrumRecorderSheet({
       </div>
     </OverlayHost>
   )
-
-  return createPortal(sheet, document.body)
 }
 
 function RecTempo({

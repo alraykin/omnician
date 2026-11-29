@@ -1,6 +1,5 @@
 import { ChevronDown, LayoutGrid, Play, Redo2, SlidersHorizontal, Square, Undo2, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import { BarStrip, type BarChipMenu } from '@/components/rhythm/BarStrip'
 import { CompactMeter } from '@/components/rhythm/CompactMeter'
@@ -11,6 +10,7 @@ import { IntensitySwitch } from '@/components/rhythm/IntensitySwitch'
 import { KitMixerPanel } from '@/components/rhythm/KitMixerPanel'
 import { type PlayheadStore, type TransportClock } from '@/hooks/useRhythmEngine'
 import { usePortraitViewport } from '@/hooks/usePhoneViewport'
+import { ToolBodyPortal, useToolVisible } from '@/lib/tool-visibility'
 import { type InputDivision } from '@/lib/beat-boxes'
 import { type KitIntensity } from '@/lib/kit-intensity'
 import { type KitGroupId, type KitMix } from '@/lib/kit-mix'
@@ -111,12 +111,14 @@ export function DrumEditorOverlay({
   })
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  const toolVisible = useToolVisible()
   const sawLandscape = useRef(!readPortraitViewport())
   const viewBar = Math.min(Math.max(0, barIndex), Math.max(0, bars.length - 1))
   const current = bars[viewBar] ?? bars[0]
   const shownBpm = Math.round(liveBpm || bpm)
 
   useEffect(() => {
+    if (!toolVisible) return
     const html = document.documentElement
     html.classList.add('drum-editor-open')
     setDrumEditorOpen(true)
@@ -126,21 +128,23 @@ export function DrumEditorOverlay({
       setDrumEditorOpen(false)
       unlockOrientation()
     }
-  }, [])
+  }, [toolVisible])
 
   useEffect(() => {
+    if (!toolVisible) return
     if (!portrait) {
       sawLandscape.current = true
       return
     }
     if (sawLandscape.current) onCloseRef.current()
-  }, [portrait])
+  }, [portrait, toolVisible])
 
-  if (typeof document === 'undefined') return null
+  if (!toolVisible || typeof document === 'undefined') return null
 
   const showHint = portrait && !sawLandscape.current
 
-  return createPortal(
+  return (
+    <ToolBodyPortal>
     <div
       data-drum-editor
       data-editor-orientation={portrait ? 'portrait' : 'landscape'}
@@ -319,8 +323,8 @@ export function DrumEditorOverlay({
           ) : null}
         </>
       )}
-    </div>,
-    document.body,
+    </div>
+    </ToolBodyPortal>
   )
 }
 

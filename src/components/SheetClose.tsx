@@ -1,7 +1,7 @@
 import { forwardRef, type HTMLAttributes, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 
+import { ToolBodyPortal } from '@/lib/tool-visibility'
 import { activateOnPointer, cn } from '@/lib/utils'
 
 /** Above FoldShell (z-82) so laptop/book sheets are not covered by the pose overlay. */
@@ -105,24 +105,24 @@ export const OverlayHost = forwardRef<HTMLDivElement, OverlayHostProps>(function
   { children, className, stretch = false, flush = false, ...rest },
   ref,
 ) {
-  if (typeof document === 'undefined') return null
-  return createPortal(
-    <div
-      ref={ref}
-      data-overlay-host="1"
-      data-overlay-stretch={stretch ? '1' : undefined}
-      data-overlay-flush={flush ? '1' : undefined}
-      className={cn(
-        'fixed inset-0 flex min-h-0 justify-center',
-        OVERLAY_HOST_Z_CLASS,
-        flush ? 'p-0' : 'overlay-host',
-        className,
-        OVERLAY_HOST_Z_CLASS,
-      )}
-      {...rest}
-    >
-      {children}
-    </div>,
-    document.body,
+  return (
+    <ToolBodyPortal>
+      <div
+        ref={ref}
+        data-overlay-host="1"
+        data-overlay-stretch={stretch ? '1' : undefined}
+        data-overlay-flush={flush ? '1' : undefined}
+        className={cn(
+          'fixed inset-0 flex min-h-0 justify-center',
+          OVERLAY_HOST_Z_CLASS,
+          flush ? 'p-0' : 'overlay-host',
+          className,
+          OVERLAY_HOST_Z_CLASS,
+        )}
+        {...rest}
+      >
+        {children}
+      </div>
+    </ToolBodyPortal>
   )
 })

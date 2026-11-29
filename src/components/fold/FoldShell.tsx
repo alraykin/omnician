@@ -1,8 +1,25 @@
 import { useEffect, type CSSProperties, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 
+import { ToolBodyPortal, useToolVisible } from '@/lib/tool-visibility'
 import { cn } from '@/lib/utils'
 import type { FoldLayout } from '@/lib/fold-mode'
+
+let foldShellLocks = 0
+
+function acquireFoldOverlay(layout: string): void {
+  const html = document.documentElement
+  foldShellLocks += 1
+  html.classList.add('fold-overlay')
+  html.dataset.foldOverlay = layout
+}
+
+function releaseFoldOverlay(): void {
+  const html = document.documentElement
+  foldShellLocks = Math.max(0, foldShellLocks - 1)
+  if (foldShellLocks > 0) return
+  html.classList.remove('fold-overlay')
+  delete html.dataset.foldOverlay
+}
 
 export function FoldShell({
   layout,
@@ -11,26 +28,26 @@ export function FoldShell({
   layout: Exclude<FoldLayout, 'off'>
   children: ReactNode
 }) {
-  useEffect(() => {
-    const html = document.documentElement
-    html.classList.add('fold-overlay')
-    html.dataset.foldOverlay = layout
-    return () => {
-      html.classList.remove('fold-overlay')
-      delete html.dataset.foldOverlay
-    }
-  }, [layout])
+  const visible = useToolVisible()
 
-  if (typeof document === 'undefined') return null
-  return createPortal(
-    <div
-      data-fold-shell
-      data-fold-layout={layout}
-      className="fixed inset-0 z-[82] h-[100dvh] w-[100dvw] max-h-[100dvh] max-w-[100dvw] overflow-hidden bg-[#0B0F1A] text-white"
-    >
-      {children}
-    </div>,
-    document.body,
+  useEffect(() => {
+    if (!visible) return
+    acquireFoldOverlay(layout)
+    return () => releaseFoldOverlay()
+  }, [layout, visible])
+
+  if (!visible) return null
+
+  return (
+    <ToolBodyPortal>
+      <div
+        data-fold-shell
+        data-fold-layout={layout}
+        className="fixed inset-0 z-[82] h-[100dvh] w-[100dvw] max-h-[100dvh] max-w-[100dvw] overflow-hidden bg-[#0B0F1A] text-white"
+      >
+        {children}
+      </div>
+    </ToolBodyPortal>
   )
 }
 

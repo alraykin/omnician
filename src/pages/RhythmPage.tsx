@@ -1,6 +1,5 @@
 import { Check, ChevronDown, FileUp, GripVertical, Pencil, Play, Plus, Redo2, Square, Trash2, Undo2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import { AppChrome } from '@/components/AppChrome'
@@ -80,6 +79,7 @@ import {
   preparePlaybackFromGesture,
   waitUntilPlaybackRunning,
 } from '@/lib/audio-context'
+import { useToolVisible } from '@/lib/tool-visibility'
 import {
   bindNowPlayingTransport,
   clearNowPlaying,
@@ -146,6 +146,7 @@ export function RhythmPage() {
   const navigate = useNavigate()
   const prefs = useMemo(() => loadRhythmPrefs(), [])
   const rhythmActive = modeFromPath(location.pathname) !== null
+  const toolVisible = useToolVisible()
   const mode: RhythmMode = modeFromPath(location.pathname) ?? prefs.mode
   const [bpm, setBpm] = useState(prefs.bpm)
   const [clickSound, setClickSound] = useState<ClickSoundId>(prefs.clickSound)
@@ -402,18 +403,19 @@ export function RhythmPage() {
   }, [editorOpen, mode])
 
   useEffect(() => {
-    setPhoneDrumsSurface(mode === 'drums')
+    setPhoneDrumsSurface(toolVisible && rhythmActive && mode === 'drums')
     return () => setPhoneDrumsSurface(false)
-  }, [mode])
+  }, [mode, rhythmActive, toolVisible])
 
   useEffect(() => {
+    if (!toolVisible) return
     if (mode !== 'drums' || !compact) return
     if (drumsFold === 'laptop') {
       setEditorOpen(false)
       return
     }
     if (!portrait) setEditorOpen(true)
-  }, [drumsFold, mode, compact, portrait])
+  }, [drumsFold, mode, compact, portrait, toolVisible])
 
   const goMode = useCallback(
     (next: RhythmMode) => {
@@ -1613,7 +1615,7 @@ export function RhythmPage() {
         </TransportDock>
       </div>
 
-      {drumsFold === 'laptop' && mode === 'drums' && current ? (
+      {toolVisible && drumsFold === 'laptop' && mode === 'drums' && current ? (
         <DrumsLaptop
           beatName={beatName}
           bpm={bpm}
@@ -1649,7 +1651,7 @@ export function RhythmPage() {
         />
       ) : null}
 
-      {clickFold === 'laptop' && mode === 'click' && current ? (
+      {toolVisible && clickFold === 'laptop' && mode === 'click' && current ? (
         <ClickLaptop
           bpm={bpm}
           liveBpm={speedBuilder.enabled && playing ? liveBpm : bpm}
@@ -1675,7 +1677,7 @@ export function RhythmPage() {
         />
       ) : null}
 
-      {clickFold === 'tent' && mode === 'click' && !portrait && current ? (
+      {toolVisible && clickFold === 'tent' && mode === 'click' && !portrait && current ? (
         <ClickTent
           bpm={bpm}
           liveBpm={speedBuilder.enabled && playing ? liveBpm : bpm}
@@ -1694,7 +1696,7 @@ export function RhythmPage() {
         />
       ) : null}
 
-      {editorOpen && mode === 'drums' && drumsFold !== 'laptop' ? (
+      {toolVisible && editorOpen && mode === 'drums' && drumsFold !== 'laptop' ? (
         <DrumEditorOverlay
           beatName={beatName}
           bpm={bpm}
@@ -2143,7 +2145,7 @@ function PresetSheet({
 
   if (typeof document === 'undefined') return null
 
-  return createPortal(
+  return (
     <OverlayHost
       data-beat-library-sheet
       data-library-layout={listLayout ? 'list' : compact ? 'landscape' : 'sheet'}
@@ -2226,8 +2228,7 @@ function PresetSheet({
           ) : null}
         </div>
       </div>
-    </OverlayHost>,
-    document.body,
+    </OverlayHost>
   )
 }
 

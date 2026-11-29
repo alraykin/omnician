@@ -1,5 +1,4 @@
 import { Minus, Plus } from 'lucide-react'
-import { createPortal } from 'react-dom'
 
 import { OverlayHost, SheetBackdrop, SheetCloseX } from '@/components/SheetClose'
 import { BpmWheel } from '@/components/rhythm/BpmWheel'
@@ -22,7 +21,7 @@ export function EditorTempoSheet({
   if (typeof document === 'undefined') return null
   const shown = Math.round(liveBpm || bpm)
 
-  return createPortal(
+  return (
     <OverlayHost
       data-editor-tempo-sheet
       className="z-[90] items-center bg-black/65"
@@ -86,7 +85,6 @@ export function EditorTempoSheet({
           </Button>
         </div>
       </div>
-    </OverlayHost>,
-    document.body,
+    </OverlayHost>
   )
 }

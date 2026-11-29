@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import { IntensitySwitch } from '@/components/rhythm/IntensitySwitch'
+import { ToolBodyPortal } from '@/lib/tool-visibility'
 import { type KitIntensity } from '@/lib/kit-intensity'
 import {
   KIT_GROUPS,
@@ -58,16 +58,15 @@ export function KitFaders({ mix, intensity, onChange, onIntensityChange }: KitFa
       <div className="mt-2 flex justify-center px-1">
         <IntensitySwitch value={intensity} onChange={onIntensityChange} />
       </div>
-      {held && typeof document !== 'undefined'
-        ? createPortal(
-            <MixFaderZoom
-              label={KIT_GROUP_LABELS[held]}
-              pos={mixDbToPos(mix[held])}
-              readout={formatKitDb(mix[held])}
-            />,
-            document.body,
-          )
-        : null}
+      {held ? (
+        <ToolBodyPortal>
+          <MixFaderZoom
+            label={KIT_GROUP_LABELS[held]}
+            pos={mixDbToPos(mix[held])}
+            readout={formatKitDb(mix[held])}
+          />
+        </ToolBodyPortal>
+      ) : null}
     </div>
   )
 }

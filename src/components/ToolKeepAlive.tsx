@@ -3,44 +3,56 @@ import { useLocation } from 'react-router-dom'
 
 import { tabFromPath } from '@/components/AppTabBar'
 import { enterTool, tabToTool } from '@/lib/audio-lifecycle'
+import { ToolVisibilityProvider } from '@/lib/tool-visibility'
 import { RhythmPage } from '@/pages/RhythmPage'
 import { TunerPage } from '@/pages/TunerPage'
 
 /**
  * Keep Tuner and Click/Drums mounted after first visit so tab switches only
- * hide/show and run enterTool (sync). Home and other routes still remount.
+ * hide/show and run enterTool (sync). Hidden trees are inert and must not
+ * portal overlays or own orientation/fold layout.
  */
 export function ToolKeepAlive() {
   const { pathname } = useLocation()
   const tab = tabFromPath(pathname)
-  const [seenTuner, setSeenTuner] = useState(tab === 'tuner')
-  const [seenRhythm, setSeenRhythm] = useState(tab === 'click' || tab === 'drums')
+  const tunerOn = tab === 'tuner'
+  const rhythmOn = tab === 'click' || tab === 'drums'
+  const [seenTuner, setSeenTuner] = useState(tunerOn)
+  const [seenRhythm, setSeenRhythm] = useState(rhythmOn)
 
   useLayoutEffect(() => {
-    if (tab === 'tuner') setSeenTuner(true)
-    if (tab === 'click' || tab === 'drums') setSeenRhythm(true)
+    if (tunerOn) setSeenTuner(true)
+    if (rhythmOn) setSeenRhythm(true)
     enterTool(tabToTool(tab))
-  }, [tab])
+  }, [rhythmOn, tab, tunerOn])
 
   return (
     <>
       {seenTuner ? (
-        <div
-          hidden={tab !== 'tuner'}
-          aria-hidden={tab !== 'tuner'}
-          data-tool-keep="tuner"
-        >
-          <TunerPage />
-        </div>
+        <ToolVisibilityProvider visible={tunerOn}>
+          <div
+            hidden={!tunerOn}
+            inert={!tunerOn}
+            aria-hidden={!tunerOn}
+            data-tool-keep="tuner"
+            data-tool-active={tunerOn ? '1' : '0'}
+          >
+            <TunerPage />
+          </div>
+        </ToolVisibilityProvider>
       ) : null}
       {seenRhythm ? (
-        <div
-          hidden={tab !== 'click' && tab !== 'drums'}
-          aria-hidden={tab !== 'click' && tab !== 'drums'}
-          data-tool-keep="rhythm"
-        >
-          <RhythmPage />
-        </div>
+        <ToolVisibilityProvider visible={rhythmOn}>
+          <div
+            hidden={!rhythmOn}
+            inert={!rhythmOn}
+            aria-hidden={!rhythmOn}
+            data-tool-keep="rhythm"
+            data-tool-active={rhythmOn ? '1' : '0'}
+          >
+            <RhythmPage />
+          </div>
+        </ToolVisibilityProvider>
       ) : null}
     </>
   )

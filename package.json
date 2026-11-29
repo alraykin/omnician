@@ -46,6 +46,7 @@
     "test:laptop-sheets": "npx --yes tsx scripts/laptop-sheets.ts",
     "test:pendulum": "npx --yes tsx scripts/pendulum-swing.ts",
     "test:tuner-mic": "npx --yes tsx scripts/tuner-mic-flows.ts",
+    "test:keep-orientation": "npx --yes tsx scripts/tool-keep-orientation.ts",
     "preview": "vite preview",
     "deploy": "bash scripts/deploy-cloudflare.sh",
     "ios:icons": "node scripts/generate-ios-icons.mjs",

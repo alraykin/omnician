@@ -61,6 +61,7 @@ import {
 import { isTwelveString } from '@/lib/headstock'
 import { subscribeTunerDebug } from '@/lib/tuner-debug'
 import { enterTool, markTunerGesture } from '@/lib/audio-lifecycle'
+import { useToolVisible } from '@/lib/tool-visibility'
 import { resumeTuner } from '@/lib/tuner-session'
 import { cn } from '@/lib/utils'
 
@@ -117,6 +118,7 @@ export function TunerPage() {
   const initialTuningRef = useRef<string | null>(null)
 
   const { status, reading, needsGesture, permission, debug } = useTuner(a4Hz)
+  const toolVisible = useToolVisible()
   const [playingId, setPlayingId] = useState<string | null>(getPlayingToneId)
   const tunerFold = useToolFoldLayout('tuner')
   const innerFold = useInnerFoldAvailable()
@@ -612,7 +614,7 @@ export function TunerPage() {
         onDelete={deleteCustom}
       />
 
-      {tunerFold === 'book' && innerFold ? (
+      {toolVisible && tunerFold === 'book' && innerFold ? (
         <TunerBook
           a4Hz={a4Hz}
           onA4={setA4Hz}
@@ -649,7 +651,7 @@ export function TunerPage() {
         />
       ) : null}
 
-      {tunerFold === 'book' && !innerFold ? (
+      {toolVisible && tunerFold === 'book' && !innerFold ? (
         <TunerLandscape
           a4Hz={a4Hz}
           onA4={setA4Hz}
@@ -688,7 +690,7 @@ export function TunerPage() {
         />
       ) : null}
 
-      {tunerFold === 'laptop' ? (
+      {toolVisible && tunerFold === 'laptop' ? (
         <TunerLaptop
           a4Hz={a4Hz}
           onA4={setA4Hz}

@@ -1,6 +1,5 @@
 import { Mic, Upload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import { OverlayHost, SheetHeader } from '@/components/SheetClose'
 import { Button } from '@/components/ui/button'
@@ -88,7 +87,7 @@ export function ListenTempoSheet({
       ? `This sets the metronome to ${chosen} BPM on the next note.`
       : `This is already your tempo.`)
 
-  return createPortal(
+  return (
     <OverlayHost
       className="z-[100] items-end bg-black/60 sm:items-center"
       role="dialog"
@@ -263,8 +262,7 @@ export function ListenTempoSheet({
           }}
         />
       </div>
-    </OverlayHost>,
-    document.body,
+    </OverlayHost>
   )
 }
 

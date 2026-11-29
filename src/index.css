@@ -286,6 +286,12 @@ html.phone-rotate-back #root {
   touch-action: none;
 }
 
+/* Keep-alive tools: hidden must not leak fixed overlays or media-query layouts. */
+[data-tool-keep][hidden] {
+  display: none !important;
+  pointer-events: none !important;
+}
+
 html.drum-editor-open [data-beat-library-sheet],
 html.drum-editor-open [data-editor-tempo-sheet],
 html.drum-editor-open [data-listen-panel] {

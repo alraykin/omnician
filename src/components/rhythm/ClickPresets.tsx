@@ -1,6 +1,5 @@
 import { Bookmark, Check, ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import { OverlayHost, SheetBackdrop, SheetHeader } from '@/components/SheetClose'
 import { Button } from '@/components/ui/button'
@@ -83,7 +82,7 @@ export function ClickPresetsSheet({
     setRenamingId(null)
   }
 
-  return createPortal(
+  return (
     <OverlayHost
       data-click-presets-sheet
       className="z-[90] items-end bg-black/65 sm:items-center"
@@ -238,7 +237,6 @@ export function ClickPresetsSheet({
           )}
         </div>
       </div>
-    </OverlayHost>,
-    document.body,
+    </OverlayHost>
   )
 }
