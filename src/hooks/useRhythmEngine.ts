@@ -3,7 +3,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { DEFAULT_INTENSITY_STYLE, DEFAULT_KIT_INTENSITY, type HitRole, type KitIntensity } from '@/lib/kit-intensity'
 import { realizeDrumBar } from '@/lib/kit-intensity-play'
 import { DEFAULT_KIT_MIX, type KitMix } from '@/lib/kit-mix'
-import { noteTransportStop, onCaptureStarting, recoverPlaybackClock } from '@/lib/audio-context'
+import {
+  nativeAudioEventInFlight,
+  noteTransportStop,
+  onCaptureStarting,
+  playbackClockFrozenMs,
+  recoverPlaybackClock,
+} from '@/lib/audio-context'
+import { CLOCK_RECREATE_MS } from '@/lib/audio-health'
 import { noteAudioEvent } from '@/lib/audio-log'
 import { claimListenPreview } from '@/lib/listen-preview'
 import {
@@ -816,11 +823,14 @@ export function useRhythmEngine({
           )
         }
         if (observed.frozen) {
+          const live = kit.ctx as AudioContext
+          if (typeof live.resume === 'function') void live.resume().catch(() => undefined)
           if (!freezeResumeRef.current) {
             freezeResumeRef.current = true
             noteAudioEvent(`sched pause frozen t=${audioTime.toFixed(4)} sr=${kit.ctx.sampleRate}`)
-            const live = kit.ctx as AudioContext
-            if (typeof live.resume === 'function') void live.resume().catch(() => undefined)
+          }
+          const frozenMs = playbackClockFrozenMs()
+          if (frozenMs >= CLOCK_RECREATE_MS && !nativeAudioEventInFlight()) {
             void recoverPlaybackClock('sched-frozen')
           }
           return

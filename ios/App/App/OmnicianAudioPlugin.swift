@@ -32,7 +32,10 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private static var observersReady = false
     private static var remotesReady = false
     private static var nowPlayingActive = false
-    private static var routeQuietWork: DispatchWorkItem?
+    private static var sessionActive = false
+    private static var lastEnsureAt: TimeInterval = 0
+    private static var lastRouteIn = ""
+    private static var lastRouteOut = ""
 
     public override func load() {
         Self.shared = self
@@ -47,6 +50,22 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             NSLog("OmnicianAudio: %@", error.localizedDescription)
         }
         installSessionObservers()
+    }
+
+    /// Foreground / didBecomeActive: setActive only if the session dropped.
+    /// Never re-setCategory or setPreferredInput here — those emit route-changes.
+    @objc public static func ensureActive() {
+        let now = Date().timeIntervalSince1970
+        if now - lastEnsureAt < 0.25 { return }
+        lastEnsureAt = now
+        if sessionActive { return }
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+            sessionActive = true
+            emitSession("setActive-playAndRecord")
+        } catch {
+            NSLog("OmnicianAudio: ensureActive %@", error.localizedDescription)
+        }
     }
 
     @objc func setSession(_ call: CAPPluginCall) {
@@ -184,6 +203,7 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @discardableResult
     static func activate() throws {
+        lastEnsureAt = Date().timeIntervalSince1970
         let session = AVAudioSession.sharedInstance()
         // Never .allowBluetooth (HFP). Tesla / headset HFP pins the graph at 16 kHz.
         let options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothA2DP, .allowAirPlay]
@@ -200,19 +220,29 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
                 throw error
             }
         }
-        do {
-            try session.setActive(true)
-            emitSession("setActive-playAndRecord")
-        } catch {
-            emitSession("setActive-error")
-            NSLog("OmnicianAudio: setActive(true) %@", error.localizedDescription)
-            throw error
+        if needsCategory || !sessionActive {
+            do {
+                try session.setActive(true)
+                sessionActive = true
+                emitSession("setActive-playAndRecord")
+            } catch {
+                emitSession("setActive-error")
+                NSLog("OmnicianAudio: setActive(true) %@", error.localizedDescription)
+                throw error
+            }
         }
         preferBuiltInMic(session)
+        rememberRoute(session.currentRoute)
+    }
+
+    static func currentInputIsBuiltIn(_ session: AVAudioSession) -> Bool {
+        session.currentRoute.inputs.contains { $0.portType == .builtInMic }
     }
 
     static func preferBuiltInMic(_ session: AVAudioSession) {
+        if currentInputIsBuiltIn(session) { return }
         guard let mic = session.availableInputs?.first(where: { $0.portType == .builtInMic }) else { return }
+        if session.preferredInput?.uid == mic.uid { return }
         do {
             try session.setPreferredInput(mic)
             emitSession("preferredInput-builtInMic")
@@ -383,9 +413,68 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         shared?.notifyListeners("remote", data: ["action": action])
     }
 
-    private static func emitSession(_ event: String) {
+    private static func emitSession(_ event: String, extra: [String: Any] = [:]) {
         NSLog("OmnicianAudio: session %@", event)
-        shared?.notifyListeners("session", data: ["event": event])
+        var data: [String: Any] = ["event": event]
+        extra.forEach { data[$0.key] = $0.value }
+        shared?.notifyListeners("session", data: data)
+    }
+
+    private static func portNames(_ ports: [AVAudioSessionPortDescription]) -> String {
+        ports.map { $0.portName }.joined(separator: ",")
+    }
+
+    private static func reasonName(_ reason: AVAudioSession.RouteChangeReason) -> String {
+        switch reason {
+        case .unknown: return "unknown"
+        case .newDeviceAvailable: return "newDeviceAvailable"
+        case .oldDeviceUnavailable: return "oldDeviceUnavailable"
+        case .categoryChange: return "categoryChange"
+        case .override: return "override"
+        case .wakeFromSleep: return "wakeFromSleep"
+        case .noSuitableRouteForCategory: return "noSuitableRouteForCategory"
+        case .routeConfigurationChange: return "routeConfigurationChange"
+        @unknown default: return "reason-\(reason.rawValue)"
+        }
+    }
+
+    private static func rememberRoute(_ route: AVAudioSessionRouteDescription) {
+        lastRouteIn = portNames(route.inputs)
+        lastRouteOut = portNames(route.outputs)
+    }
+
+    private static func handleRouteChange(_ note: Notification) {
+        let reasonRaw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
+        let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) ?? .unknown
+        let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+        let live = AVAudioSession.sharedInstance()
+        let oldIn = previous.map { portNames($0.inputs) } ?? lastRouteIn
+        let oldOut = previous.map { portNames($0.outputs) } ?? lastRouteOut
+        let newIn = portNames(live.currentRoute.inputs)
+        let newOut = portNames(live.currentRoute.outputs)
+        let extra: [String: Any] = [
+            "reason": reasonName(reason),
+            "oldIn": oldIn,
+            "newIn": newIn,
+            "oldOut": oldOut,
+            "newOut": newOut,
+        ]
+        let samePorts = oldIn == newIn && oldOut == newOut
+        rememberRoute(live.currentRoute)
+        if samePorts {
+            NSLog(
+                "OmnicianAudio: skipped no-op route change reason=%@ in=%@->%@ out=%@->%@",
+                reasonName(reason), oldIn, newIn, oldOut, newOut
+            )
+            var skip = extra
+            skip["skipped"] = true
+            emitSession("route-skip", extra: skip)
+            return
+        }
+        if !currentInputIsBuiltIn(live) {
+            preferBuiltInMic(live)
+        }
+        emitSession("route-change", extra: extra)
     }
 
     private static func installSessionObservers() {
@@ -396,6 +485,7 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         nc.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { note in
             let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             if raw == AVAudioSession.InterruptionType.began.rawValue {
+                sessionActive = false
                 emitSession("interrupt-began")
                 return
             }
@@ -403,29 +493,32 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
                 let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
                 let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume)
                 emitSession("interrupt-ended")
-                try? AVAudioSession.sharedInstance().setActive(true)
-                preferBuiltInMic(AVAudioSession.sharedInstance())
+                if !sessionActive {
+                    do {
+                        try AVAudioSession.sharedInstance().setActive(true)
+                        sessionActive = true
+                        emitSession("setActive-playAndRecord")
+                    } catch {
+                        NSLog("OmnicianAudio: interrupt-ended setActive %@", error.localizedDescription)
+                    }
+                }
+                let live = AVAudioSession.sharedInstance()
+                if !currentInputIsBuiltIn(live) {
+                    preferBuiltInMic(live)
+                }
                 if shouldResume {
                     emitSession("interrupt-resume")
                 }
             }
         }
-        nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { _ in
-            routeQuietWork?.cancel()
-            let work = DispatchWorkItem {
-                let live = AVAudioSession.sharedInstance()
-                preferBuiltInMic(live)
-                try? live.setActive(true)
-                emitSession("route-change")
-            }
-            routeQuietWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { note in
+            handleRouteChange(note)
         }
         nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
-            activatePlayback()
+            ensureActive()
         }
         nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            activatePlayback()
+            ensureActive()
         }
     }
 

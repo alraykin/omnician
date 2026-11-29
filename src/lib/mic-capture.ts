@@ -1,7 +1,6 @@
 import {
   adoptMicStream,
   awaitPlayAndRecordForMic,
-  ensureCaptureContextAfterSession,
   getCaptureAudioContext,
   prepareCaptureFromGesture,
   resumeCaptureAudioContext,
@@ -152,7 +151,6 @@ export async function requestRawMic(
   }
   prepareCaptureFromGesture()
   await awaitPlayAndRecordForMic()
-  ensureCaptureContextAfterSession()
 
   const builtinId = await preferredBuiltInDeviceId()
   const saved = deviceId ?? loadInputDeviceId()
@@ -203,6 +201,12 @@ export async function requestRawMic(
         noteAudioEvent(`gum drop hfp input ${track.label}`)
         stream.getTracks().forEach((item) => item.stop())
         continue
+      }
+      const cap = getCaptureAudioContext()
+      if (cap.state !== 'running') {
+        void cap.resume().catch((error) => {
+          noteAudioEvent(`capture resume after gum ${error instanceof Error ? error.message : String(error)}`)
+        })
       }
       return adoptMicStream(stream)
     } catch (error) {

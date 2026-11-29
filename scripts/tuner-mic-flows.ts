@@ -185,6 +185,11 @@ assert.ok(
   micSrc.indexOf('await awaitPlayAndRecordForMic()') < micSrc.indexOf('mediaDevices.getUserMedia'),
   'iOS getUserMedia must wait for playAndRecord',
 )
+assert.match(micSrc, /capture resume after gum/)
+assert.ok(
+  micSrc.indexOf('mediaDevices.getUserMedia') < micSrc.indexOf('capture resume after gum'),
+  'after getUserMedia, resume the capture context once — do not setSession',
+)
 
 const sessionSrc = readFileSync(new URL('../src/native/ios-audio-session.ts', import.meta.url), 'utf8')
 assert.match(sessionSrc, /awaitNativePlayAndRecord/)

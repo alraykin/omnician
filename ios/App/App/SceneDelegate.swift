@@ -34,11 +34,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
-        OmnicianAudioPlugin.activatePlayback()
+        OmnicianAudioPlugin.ensureActive()
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
-        OmnicianAudioPlugin.activatePlayback()
+        OmnicianAudioPlugin.ensureActive()
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {

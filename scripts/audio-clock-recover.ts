@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 
 import {
+  CLOCK_RECREATE_MS,
   CLOCK_STALE_MS,
   HFP_RATE_MAX,
   sampleRateMismatch,
@@ -81,8 +82,8 @@ assert.equal(
     frozenMs: CLOCK_STALE_MS,
     holdSuspended: false,
   }),
-  true,
-  'frozen currentTime for 300ms must recreate even when state says running',
+  false,
+  'frozen currentTime for 300ms must resume, not recreate, while running',
 )
 
 assert.equal(
@@ -91,11 +92,51 @@ assert.equal(
     ctxState: 'running',
     hwRate: 48000,
     snap: speaker48k,
-    frozenMs: CLOCK_STALE_MS,
+    frozenMs: CLOCK_RECREATE_MS,
+    holdSuspended: false,
+  }),
+  true,
+  'frozen currentTime for 1s must recreate even when state says running',
+)
+
+assert.equal(
+  shouldRecreatePlaybackGraph({
+    ctxRate: 48000,
+    ctxState: 'running',
+    hwRate: 48000,
+    snap: speaker48k,
+    frozenMs: CLOCK_RECREATE_MS,
+    holdSuspended: false,
+    nativeInFlight: true,
+  }),
+  false,
+  'do not recreate a frozen clock while a native interruption is in flight',
+)
+
+assert.equal(
+  shouldRecreatePlaybackGraph({
+    ctxRate: 48000,
+    ctxState: 'running',
+    hwRate: 48000,
+    snap: speaker48k,
+    frozenMs: CLOCK_RECREATE_MS,
     holdSuspended: true,
   }),
   false,
   'Stop-suspended graphs may sit still',
+)
+
+assert.equal(
+  shouldRecreatePlaybackGraph({
+    ctxRate: 48000,
+    ctxState: 'interrupted',
+    hwRate: 48000,
+    snap: speaker48k,
+    frozenMs: 0,
+    holdSuspended: false,
+  }),
+  false,
+  'interrupted graphs resume; they do not recreate',
 )
 
 assert.equal(
