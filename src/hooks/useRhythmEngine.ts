@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { DEFAULT_INTENSITY_STYLE, DEFAULT_KIT_INTENSITY, type HitRole, type KitIntensity } from '@/lib/kit-intensity'
 import { realizeDrumBar } from '@/lib/kit-intensity-play'
 import { DEFAULT_KIT_MIX, type KitMix } from '@/lib/kit-mix'
-import { noteTransportStop, onCaptureStarting } from '@/lib/audio-context'
+import { noteTransportStop, onCaptureStarting, recoverPlaybackClock } from '@/lib/audio-context'
 import { noteAudioEvent } from '@/lib/audio-log'
 import { claimListenPreview } from '@/lib/listen-preview'
 import {
@@ -408,8 +408,9 @@ export function useRhythmEngine({
 
     const start = () => {
       claimListenPreview()
-      const kit = grabKit()
-      if (!kit || cancelled || !playingRef.current) return
+      const firstKit = grabKit()
+      if (!firstKit || cancelled || !playingRef.current) return
+      let kit: RhythmKit = firstKit
       void kit.unlock()
 
       liveModeRef.current = pendingModeRef.current
@@ -793,6 +794,20 @@ export function useRhythmEngine({
 
       tick = () => {
         if (!playingRef.current) return
+        const liveKit = grabKit()
+        if (!liveKit) return
+        if (liveKit !== kit) {
+          kit = liveKit
+          clockWatchRef.current = createClockWatch(kit.ctx.currentTime, performance.now())
+          nextTimeRef.current = kit.ctx.currentTime + START_LEAD_SEC
+          barStartRef.current = nextTimeRef.current
+          heardBarStartRef.current = nextTimeRef.current
+          cuesRef.current = []
+          freezeResumeRef.current = false
+          noteAudioEvent(
+            `sched rebase after recreate t=${kit.ctx.currentTime.toFixed(4)} sr=${kit.ctx.sampleRate}`,
+          )
+        }
         const audioTime = kit.ctx.currentTime
         const observed = watchClock(clockWatchRef.current, audioTime, performance.now())
         if (clockWatchRef.current.ticks <= 3 || clockWatchRef.current.ticks % 20 === 0) {
@@ -800,12 +815,18 @@ export function useRhythmEngine({
             `sched tick=${clockWatchRef.current.ticks} t=${audioTime.toFixed(4)} virt=${observed.virtualNow.toFixed(4)} frozen=${observed.frozen ? '1' : '0'} next=${nextTimeRef.current.toFixed(4)}`,
           )
         }
-        if (observed.frozen && !freezeResumeRef.current) {
-          freezeResumeRef.current = true
-          const live = kit.ctx as AudioContext
-          if (typeof live.resume === 'function') void live.resume().catch(() => undefined)
+        if (observed.frozen) {
+          if (!freezeResumeRef.current) {
+            freezeResumeRef.current = true
+            noteAudioEvent(`sched pause frozen t=${audioTime.toFixed(4)} sr=${kit.ctx.sampleRate}`)
+            const live = kit.ctx as AudioContext
+            if (typeof live.resume === 'function') void live.resume().catch(() => undefined)
+            void recoverPlaybackClock('sched-frozen')
+          }
+          return
         }
-        const now = observed.frozen ? observed.virtualNow : audioTime
+        freezeResumeRef.current = false
+        const now = audioTime
         const rebased = rebaseNoteTime(nextTimeRef.current, now, START_LEAD_SEC, observed.frozen)
         if (rebased !== nextTimeRef.current) {
           nextTimeRef.current = rebased
@@ -938,7 +959,7 @@ export function useRhythmEngine({
         if (!playingRef.current) return
         const audioTime = kit.ctx.currentTime
         const observed = clockWatchRef.current
-        const t = observed.frozen ? observed.virtualNow : audioTime
+        const t = observed.frozen ? observed.lastAudio : audioTime
         const latency = contextOutputLatency(kit.ctx as AudioContext)
         const startBar = loopBarRef.current ?? 0
         const head = visualPlayheadFromSchedule({
@@ -1001,7 +1022,7 @@ export function useRhythmEngine({
     const observed = ctx
       ? watchClock(clockWatchRef.current, audioTime, performance.now())
       : clockWatchRef.current
-    const now = observed.frozen ? observed.virtualNow : audioTime
+    const now = observed.frozen ? clockWatchRef.current.lastAudio : audioTime
     const captureTime = ctx ? captureAudioTime(ctx) : 0
     const latency = contextOutputLatency(ctx as AudioContext | undefined)
     const heardAt = audibleNow(now, latency)

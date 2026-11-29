@@ -1,12 +1,10 @@
 /**
  * Shared metronome lookahead. Listen preview pre-schedules every click in
  * one tap, so it still works if AudioContext.currentTime later freezes.
- * Play used a 0.12s window — at 120 BPM that is one beat — so a stuck or
- * stale clock played exactly one click and then went silent.
  *
  * When currentTime is moving, notes are queued against the audio clock.
- * When it is frozen, each due beat fires immediately (start(0)), paced by
- * the wall clock, so Play keeps going after Listen preview.
+ * When it is frozen, do not invent virtual time — pause until the clock
+ * advances or the AudioContext is recreated.
  */
 
 export const LOOKAHEAD_MS = 25
@@ -56,10 +54,10 @@ export function watchClock(watch: ClockWatch, audioTime: number, wallMs: number)
     return { audioTime, virtualNow: audioTime, frozen: false, wallMs }
   }
   const elapsed = Math.max(0, (wallMs - watch.lastWallMs) / 1000)
-  const virtualNow = watch.lastAudio + elapsed
-  watch.virtualNow = virtualNow
   if (elapsed >= FREEZE_AFTER_SEC) watch.frozen = true
-  return { audioTime, virtualNow, frozen: watch.frozen, wallMs }
+  // Hold the last real audio time. Do not run a wall-clock phantom ahead of a dead ctx.
+  watch.virtualNow = watch.lastAudio
+  return { audioTime, virtualNow: watch.lastAudio, frozen: watch.frozen, wallMs }
 }
 
 export function rebaseNoteTime(
@@ -135,13 +133,22 @@ export function pumpClickScheduler(args: {
   emit: (when: number) => void
 }): { nextTime: number; remaining: number; scheduled: number; frozen: boolean; virtualNow: number } {
   const observed = watchClock(args.watch, args.audioTime, args.wallMs)
-  const now = observed.frozen ? observed.virtualNow : args.audioTime
-  let nextTime = rebaseNoteTime(args.nextTime, now, START_LEAD_SEC, observed.frozen)
-  const horizon = scheduleHorizon(args.audioTime, observed.virtualNow, observed.frozen)
+  if (observed.frozen) {
+    return {
+      nextTime: args.nextTime,
+      remaining: args.remaining,
+      scheduled: 0,
+      frozen: true,
+      virtualNow: observed.virtualNow,
+    }
+  }
+  const now = args.audioTime
+  let nextTime = rebaseNoteTime(args.nextTime, now, START_LEAD_SEC, false)
+  const horizon = scheduleHorizon(args.audioTime, observed.virtualNow, false)
   let remaining = args.remaining
   let scheduled = 0
   while (remaining > 0 && nextTime < horizon) {
-    args.emit(noteStartTime(nextTime, observed.frozen))
+    args.emit(noteStartTime(nextTime, false))
     scheduled += 1
     remaining -= 1
     nextTime += args.beatSec
@@ -150,7 +157,7 @@ export function pumpClickScheduler(args: {
     nextTime,
     remaining,
     scheduled,
-    frozen: observed.frozen,
+    frozen: false,
     virtualNow: observed.virtualNow,
   }
 }

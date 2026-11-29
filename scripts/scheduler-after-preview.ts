@@ -107,9 +107,10 @@ console.log('\n==== same sequence with currentTime frozen after the first Play n
   for (let i = 0; i < 6; i += 1) preview.push(audio0 + 0.03 + i * BEAT)
   preview.length = 0
   const play = runScheduler({ freezeAfterFirst: true, startAudio: audio0 })
-  assert(play.length === BEATS, `frozen clock after preview still scheduled ${play.length}/${BEATS} clicks (8 bars)`)
+  assert(play.length < BEATS, `frozen clock pauses instead of inventing ${play.length} virtual clicks`)
+  assert(play.length >= 1, `at least the first lookahead burst landed (${play.length})`)
   const immediate = play.filter((when) => when === 0).length
-  assert(immediate >= BEATS - 8, `wall-clock start(0) recovered after the freeze (${immediate} immediate of ${BEATS})`)
+  assert(immediate === 0, `frozen clock must not fire start(0) wall-clock notes (${immediate})`)
 }
 
 console.log('\n==== stale nextNoteTime far ahead is rebased ====')

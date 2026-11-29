@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 
 import { noteAudioEvent } from '@/lib/audio-log'
+import { ROUTE_QUIET_MS, sessionIsUnsafeForContext } from '@/lib/audio-health'
 
 function formatBridgeError(error: unknown): string {
   if (error instanceof Error) return `${error.name}: ${error.message}`
@@ -22,6 +23,9 @@ export type NativeSessionSnapshot = {
   ioBufferDuration?: number
   inputs?: string
   outputs?: string
+  inputTypes?: string
+  outputTypes?: string
+  hfp?: boolean
   otherAudioPlaying: boolean
   nowPlaying?: boolean
   error?: string
@@ -78,6 +82,7 @@ export function formatNativeSession(snap: NativeSessionSnapshot | null): string 
     snap.sampleRate ? `sr=${Math.round(snap.sampleRate)}` : null,
     snap.inputs ? `in=${snap.inputs}` : null,
     snap.outputs ? `out=${snap.outputs}` : null,
+    snap.hfp ? 'hfp=1' : null,
     snap.error ? `err=${snap.error}` : null,
   ]
   return bits.filter(Boolean).join(' ')
@@ -200,18 +205,40 @@ export async function awaitNativePlayAndRecord(): Promise<boolean> {
     await waitNativeAudioSession()
     return true
   }
-  if (lastAskedCategory !== 'playAndRecord') {
+  if (lastAskedCategory !== 'playAndRecord' || lastNativeSession?.category !== 'playAndRecord') {
     applyNativeAudioSession('play-and-record')
   }
   await waitNativeAudioSession()
-  if (lastNativeSession?.category === 'playAndRecord') return true
   await pullNativeSessionSnapshot()
-  if (lastNativeSession?.category === 'playAndRecord') return true
+  if (lastNativeSession?.category === 'playAndRecord') {
+    await waitForSafeNativeRoute()
+    return true
+  }
   applyNativeAudioSession('play-and-record')
   await waitNativeAudioSession()
-  if (lastNativeSession?.category === 'playAndRecord') return true
   await pullNativeSessionSnapshot()
+  await waitForSafeNativeRoute()
   return lastNativeSession?.category === 'playAndRecord'
+}
+
+export async function refreshNativeAudioSession(): Promise<NativeSessionSnapshot | null> {
+  await pullNativeSessionSnapshot()
+  return lastNativeSession
+}
+
+/** Wait for HFP/16 kHz to drop after a route-change storm, or the session timeout. */
+export async function waitForSafeNativeRoute(ms = NATIVE_SESSION_WAIT_MS): Promise<boolean> {
+  if (!hasNativeAudioSessionPlugin()) return true
+  const deadline = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + ms
+  while ((typeof performance !== 'undefined' ? performance.now() : Date.now()) < deadline) {
+    await pullNativeSessionSnapshot()
+    if (!sessionIsUnsafeForContext(lastNativeSession)) return true
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, ROUTE_QUIET_MS)
+    })
+  }
+  await pullNativeSessionSnapshot()
+  return !sessionIsUnsafeForContext(lastNativeSession)
 }
 
 export async function flushNativeAudioSessionForTests(): Promise<void> {
@@ -220,24 +247,14 @@ export async function flushNativeAudioSessionForTests(): Promise<void> {
 
 /**
  * Talks to the iOS OmnicianAudio plugin when running inside Capacitor.
- * Click/Drums use exclusive `.playback`; tuner mic uses playAndRecord.
- * No-ops in Safari so the live web app is unchanged.
- * Skips the native bridge when the category is already what we asked for —
- * re-setCategory while Web Audio runs interrupts WKWebView.
+ * Native always stays on playAndRecord (A2DP + speaker, built-in mic) so
+ * Tuner ↔ Click does not flip category or pull in HFP. No-ops in Safari.
  */
-export function applyNativeAudioSession(kind: 'playback' | 'play-and-record'): boolean {
+export function applyNativeAudioSession(_kind: 'playback' | 'play-and-record'): boolean {
   const plugin = nativePlugin()
   if (!plugin?.setSession) return false
-  const category = kind === 'play-and-record' ? 'playAndRecord' : 'playback'
-  // Only skip a confirmed redundant .playback write. Re-setCategory while
-  // Click/Drums are live interrupts WKWebView. Never skip playAndRecord:
-  // Click may have an in-flight .playback write, and lastNativeSession can
-  // still show the previous tuner snapshot.
-  if (
-    category === 'playback' &&
-    lastAskedCategory === 'playback' &&
-    lastNativeSession?.category === 'playback'
-  ) {
+  const category = 'playAndRecord'
+  if (lastAskedCategory === 'playAndRecord' && lastNativeSession?.category === 'playAndRecord') {
     return true
   }
   lastAskedCategory = category

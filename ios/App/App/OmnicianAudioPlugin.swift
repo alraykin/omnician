@@ -7,9 +7,9 @@ import UIKit
 /// Native AVAudioSession, Now Playing, and licensed-sample decode.
 /// Click/Drums still play through WKWebView Web Audio.
 ///
-/// `.playback` (mixWithOthers off) while Click/Drums run so we are the Now
-/// Playing app. Tuner JS must `setSession(playAndRecord)` and wait before
-/// getUserMedia — `.playback` yields silent live tracks on iPhone.
+/// One `.playAndRecord` session for the whole app (speaker + A2DP + AirPlay,
+/// never HFP `.allowBluetooth`). Category flips to `.playback` routed the Tesla
+/// hands-free link at 16 kHz and froze WKWebView's AudioContext.
 /// JS sets MediaMetadata title "Omnician" so WebKit does not publish the
 /// webview origin ("localhost").
 @objc(OmnicianAudioPlugin)
@@ -31,8 +31,8 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private static weak var shared: OmnicianAudioPlugin?
     private static var observersReady = false
     private static var remotesReady = false
-    private static var playAndRecord = false
     private static var nowPlayingActive = false
+    private static var routeQuietWork: DispatchWorkItem?
 
     public override func load() {
         Self.shared = self
@@ -42,7 +42,7 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc public static func activatePlayback() {
         do {
-            try activate(playAndRecord: playAndRecord)
+            try activate()
         } catch {
             NSLog("OmnicianAudio: %@", error.localizedDescription)
         }
@@ -50,11 +50,9 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func setSession(_ call: CAPPluginCall) {
-        let name = call.getString("category") ?? "playback"
-        let panr = name == "playAndRecord" || name == "play-and-record"
         let work = {
             do {
-                try Self.activate(playAndRecord: panr)
+                try Self.activate()
                 call.resolve(Self.sessionSnapshot())
             } catch {
                 call.reject("Failed to set AVAudioSession", nil, error)
@@ -185,38 +183,17 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @discardableResult
-    static func activate(playAndRecord panr: Bool) throws {
-        playAndRecord = panr
+    static func activate() throws {
         let session = AVAudioSession.sharedInstance()
-        let category: AVAudioSession.Category = panr ? .playAndRecord : .playback
-        // Tuner uses playAndRecord with speaker + BT. Never measurement
-        // mode — that ducks / reroutes output to the receiver, so Click/Drums
-        // stay silent after leaving Tuner.
-        let options: AVAudioSession.CategoryOptions = panr
-            ? [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
-            : []
-        let mode: AVAudioSession.Mode = .default
-        // Re-setting the category while WKWebView Web Audio is running
-        // interrupts the AudioContext after a couple of hits.
-        let needsCategory = session.category != category
+        // Never .allowBluetooth (HFP). Tesla / headset HFP pins the graph at 16 kHz.
+        let options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetoothA2DP, .allowAirPlay]
+        let needsCategory = session.category != .playAndRecord
             || session.categoryOptions != options
-            || session.mode != mode
+            || session.mode != .default
         if needsCategory {
-            // Deactivate first so we fully leave measurement mode / the other
-            // category before WKWebView schedules clicks.
             do {
-                try session.setActive(false)
-            } catch {
-                emitSession("setActive-false-error")
-                NSLog("OmnicianAudio: setActive(false) %@", error.localizedDescription)
-            }
-            do {
-                if panr {
-                    try session.setCategory(.playAndRecord, mode: .default, options: options)
-                } else {
-                    try session.setCategory(.playback, mode: .default, options: [])
-                }
-                emitSession("setCategory-\(shortCategory(category))")
+                try session.setCategory(.playAndRecord, mode: .default, options: options)
+                emitSession("setCategory-playAndRecord")
             } catch {
                 emitSession("setCategory-error")
                 NSLog("OmnicianAudio: setCategory %@", error.localizedDescription)
@@ -225,12 +202,29 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         do {
             try session.setActive(true)
-            emitSession("setActive-\(shortCategory(session.category))")
+            emitSession("setActive-playAndRecord")
         } catch {
             emitSession("setActive-error")
             NSLog("OmnicianAudio: setActive(true) %@", error.localizedDescription)
             throw error
         }
+        preferBuiltInMic(session)
+    }
+
+    static func preferBuiltInMic(_ session: AVAudioSession) {
+        guard let mic = session.availableInputs?.first(where: { $0.portType == .builtInMic }) else { return }
+        do {
+            try session.setPreferredInput(mic)
+            emitSession("preferredInput-builtInMic")
+        } catch {
+            emitSession("preferredInput-error")
+            NSLog("OmnicianAudio: setPreferredInput %@", error.localizedDescription)
+        }
+    }
+
+    static func routeIsHfp(_ session: AVAudioSession) -> Bool {
+        let ports = session.currentRoute.inputs + session.currentRoute.outputs
+        return ports.contains { $0.portType == .bluetoothHFP || $0.portType == .bluetoothLE }
     }
 
     static func publishNowPlaying(title: String, subtitle: String, playing: Bool) {
@@ -277,6 +271,8 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         let route = session.currentRoute
         let inputs = route.inputs.map { $0.portName }.joined(separator: ",")
         let outputs = route.outputs.map { $0.portName }.joined(separator: ",")
+        let inputTypes = route.inputs.map { $0.portType.rawValue }.joined(separator: ",")
+        let outputTypes = route.outputs.map { $0.portType.rawValue }.joined(separator: ",")
         return [
             "category": shortCategory(session.category),
             "mode": shortMode(session.mode),
@@ -285,6 +281,9 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             "ioBufferDuration": session.ioBufferDuration,
             "inputs": inputs,
             "outputs": outputs,
+            "inputTypes": inputTypes,
+            "outputTypes": outputTypes,
+            "hfp": routeIsHfp(session),
             "otherAudioPlaying": session.isOtherAudioPlaying,
             "nowPlaying": nowPlayingActive,
         ]
@@ -321,6 +320,7 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         if options.contains(.defaultToSpeaker) { names.append("defaultToSpeaker") }
         if options.contains(.allowBluetooth) { names.append("allowBluetooth") }
         if options.contains(.allowBluetoothA2DP) { names.append("allowBluetoothA2DP") }
+        if options.contains(.allowAirPlay) { names.append("allowAirPlay") }
         if options.contains(.duckOthers) { names.append("duckOthers") }
         return names.isEmpty ? "none" : names.joined(separator: ",")
     }
@@ -400,14 +400,26 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             if raw == AVAudioSession.InterruptionType.ended.rawValue {
+                let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume)
                 emitSession("interrupt-ended")
-                activatePlayback()
-                emitSession("interrupt-resume")
+                try? AVAudioSession.sharedInstance().setActive(true)
+                preferBuiltInMic(AVAudioSession.sharedInstance())
+                if shouldResume {
+                    emitSession("interrupt-resume")
+                }
             }
         }
         nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { _ in
-            emitSession("route-change")
-            try? AVAudioSession.sharedInstance().setActive(true)
+            routeQuietWork?.cancel()
+            let work = DispatchWorkItem {
+                let live = AVAudioSession.sharedInstance()
+                preferBuiltInMic(live)
+                try? live.setActive(true)
+                emitSession("route-change")
+            }
+            routeQuietWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
         }
         nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
             activatePlayback()

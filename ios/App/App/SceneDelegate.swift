@@ -11,7 +11,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
-        // Exclusive playback session before WKWebView so Click/Drums ignore the ringer.
+        // playAndRecord (A2DP + speaker, built-in mic) before WKWebView so
+        // Click/Drums ignore the ringer without flipping to HFP.
         OmnicianAudioPlugin.activatePlayback()
         let window = UIWindow(windowScene: windowScene)
         window.rootViewController = OmnicianBridgeViewController()

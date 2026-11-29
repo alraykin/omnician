@@ -73,7 +73,7 @@ assert.match(src, /setAttribute\('playsinline'/)
 assert.match(src, /el\.loop = true/)
 assert.match(src, /claimPlayAndRecordSessionFromGesture\(\)/)
 assert.match(src, /restorePlaybackSessionAfterMic\(\)/)
-assert.match(src, /wantedSession = countLiveMicTracks\(\)\.live > 0 \? 'play-and-record' : 'playback'/)
+assert.match(src, /isNativeApp\(\) \|\| countLiveMicTracks\(\)\.live > 0 \? 'play-and-record' : 'playback'/)
 assert.match(src, /applyNativeAudioSession\(type\)/)
 assert.match(src, /from '@\/native\/ios-audio-session'/)
 assert.match(src, /from '@\/lib\/native-origin'/)
@@ -111,7 +111,7 @@ assert.ok(htmlUnlock > nativeGuard, 'HTMLAudioElement unlock must come after the
 assert.match(claimFn.slice(nativeGuard, htmlUnlock), /return/)
 
 const nativeSession = readFileSync(new URL('../src/native/ios-audio-session.ts', import.meta.url), 'utf8')
-assert.match(nativeSession, /kind === 'play-and-record' \? 'playAndRecord' : 'playback'/)
+assert.match(nativeSession, /const category = 'playAndRecord'/)
 assert.match(nativeSession, /setNowPlaying/)
 assert.match(nativeSession, /requestNativeMicPermission/)
 assert.match(nativeSession, /openOmnicianAppSettings/)
@@ -243,7 +243,7 @@ Object.defineProperty(globalThis, 'window', {
 })
 removeSession()
 claimPlaybackSessionFromGesture()
-assert.equal(getWantedAudioSession(), 'playback')
+assert.equal(getWantedAudioSession(), 'play-and-record')
 assert.equal(created.length, 0, 'native app must not unlock with HTMLAudioElement')
 assert.equal(getSilentHtmlState(), 'none')
 if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow)
@@ -363,18 +363,14 @@ installNativeAudioPluginForTests({
   },
 })
 assert.equal(applyNativeAudioSession('playback'), true)
-assert.equal(applyNativeAudioSession('play-and-record'), true, 'tuner must not skip playAndRecord after an in-flight playback write')
+assert.equal(applyNativeAudioSession('play-and-record'), true, 'native always writes playAndRecord')
 await flushNativeAudioSessionForTests()
 assert.deepEqual(nativeCalls, ['start:playAndRecord', 'done:playAndRecord'])
 assert.equal(peekNativeAudioSession()?.category, 'playAndRecord')
 assert.equal(nativeCategory, 'playAndRecord')
 
 nativeCalls.length = 0
-assert.equal(applyNativeAudioSession('playback'), true)
-await flushNativeAudioSessionForTests()
-assert.deepEqual(nativeCalls, ['start:playback', 'done:playback'])
-nativeCalls.length = 0
-assert.equal(applyNativeAudioSession('playback'), true, 'confirmed redundant playback may skip')
+assert.equal(applyNativeAudioSession('playback'), true, 'confirmed playAndRecord may skip a later playback ask')
 await flushNativeAudioSessionForTests()
 assert.deepEqual(nativeCalls, [])
 resetNativeAudioSessionForTests()
@@ -386,7 +382,7 @@ installNativeAudioPluginForTests({
     nativeCalls.push(`start:${category}`)
     await new Promise((resolve) => setTimeout(resolve, 25))
     nativeCalls.push(`done:${category}`)
-    return { category, options: 'defaultToSpeaker,allowBluetooth,allowBluetoothA2DP', otherAudioPlaying: false }
+    return { category, options: 'defaultToSpeaker,allowBluetoothA2DP,allowAirPlay', otherAudioPlaying: false }
   },
   async getSession() {
     const last = nativeCalls.filter((row) => row.startsWith('done:')).at(-1)
@@ -397,8 +393,6 @@ installNativeAudioPluginForTests({
     }
   },
 })
-applyNativeAudioSession('playback')
-await flushNativeAudioSessionForTests()
 nativeCalls.length = 0
 applyNativeAudioSession('play-and-record')
 const gum = (async () => {

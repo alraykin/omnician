@@ -6,6 +6,7 @@ import {
   prepareCaptureFromGesture,
   resumeCaptureAudioContext,
 } from '@/lib/audio-context'
+import { trackLabelLooksLikeHfp } from '@/lib/audio-health'
 import { noteAudioEvent } from '@/lib/audio-log'
 import { peekNativeMicPermission, requestNativeMicPermission } from '@/native/ios-audio-session'
 
@@ -79,6 +80,22 @@ export function saveInputDeviceId(id: string | null): void {
   else localStorage.setItem(INPUT_KEY, id)
 }
 
+async function preferredBuiltInDeviceId(): Promise<string | null> {
+  const devices = await listAudioInputs()
+  const builtin = devices.find((item) => {
+    const label = item.label || ''
+    if (trackLabelLooksLikeHfp(label)) return false
+    return /iphone|ipad|built-?in/i.test(label) && /mic/i.test(label)
+  })
+  return builtin?.deviceId ?? null
+}
+
+async function deviceIdLooksLikeHfp(id: string): Promise<boolean> {
+  const devices = await listAudioInputs()
+  const match = devices.find((item) => item.deviceId === id)
+  return match ? trackLabelLooksLikeHfp(match.label) : false
+}
+
 export async function listAudioInputs(): Promise<MediaDeviceInfo[]> {
   if (!navigator.mediaDevices?.enumerateDevices) return []
   try {
@@ -137,7 +154,10 @@ export async function requestRawMic(
   await awaitPlayAndRecordForMic()
   ensureCaptureContextAfterSession()
 
-  const preferred = deviceId ?? loadInputDeviceId()
+  const builtinId = await preferredBuiltInDeviceId()
+  const saved = deviceId ?? loadInputDeviceId()
+  const preferred =
+    saved && !(await deviceIdLooksLikeHfp(saved)) ? saved : builtinId ?? saved
   const simple = Boolean(options?.simple)
   const attempts: MediaStreamConstraints[] = simple
     ? [{ audio: true, video: false }]
@@ -176,6 +196,11 @@ export async function requestRawMic(
       }
       noteAudioEvent(`gum ok ${describeConstraints(constraints)} ${describeTrack(track)}`)
       if (track && track.readyState !== 'live') {
+        stream.getTracks().forEach((item) => item.stop())
+        continue
+      }
+      if (track && trackLabelLooksLikeHfp(track.label)) {
+        noteAudioEvent(`gum drop hfp input ${track.label}`)
         stream.getTracks().forEach((item) => item.stop())
         continue
       }

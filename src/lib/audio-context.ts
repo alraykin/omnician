@@ -1,4 +1,11 @@
 import { audioEventLog, noteAudioEvent, resetAudioEventsForTests } from '@/lib/audio-log'
+import {
+  CLOCK_STALE_MS,
+  ROUTE_QUIET_MS,
+  sampleRateMismatch,
+  sessionIsUnsafeForContext,
+  shouldRecreatePlaybackGraph,
+} from '@/lib/audio-health'
 import { isNativeApp } from '@/lib/native-origin'
 import {
   applyNativeAudioSession,
@@ -9,8 +16,10 @@ import {
   nativeSessionEpoch,
   peekNativeAudioSession,
   pullNativeAudioSession,
+  refreshNativeAudioSession,
   resetNativeAudioSessionForTests,
   NATIVE_SESSION_WAIT_MS,
+  waitForSafeNativeRoute,
   waitNativeAudioSession,
 } from '@/native/ios-audio-session'
 import { clearNowPlaying, primeNowPlayingMetadata } from '@/lib/now-playing'
@@ -65,6 +74,12 @@ let holdPlaybackSuspended = false
 let keepAlive: { source: ConstantSourceNode; gain: GainNode } | null = null
 let captureAtEpoch = -1
 let playbackRebuildThisArm = false
+let clockMarkT = 0
+let clockMarkAt = 0
+let lastRecreateAt = 0
+let recreatesInWindow = 0
+let recoverInFlight: Promise<AudioContext | null> | null = null
+let routeQuietTimer = 0
 
 type SafariAudioSession = { type: string }
 
@@ -294,7 +309,8 @@ function startSilentHtmlAudioFromGesture(): void {
  * The native app must not: AVAudioSession + HTMLAudioElement became Now Playing.
  */
 export function claimPlaybackSessionFromGesture(): void {
-  wantedSession = countLiveMicTracks().live > 0 ? 'play-and-record' : 'playback'
+  wantedSession =
+    isNativeApp() || countLiveMicTracks().live > 0 ? 'play-and-record' : 'playback'
   primeNowPlayingMetadata()
   const wrote = writeAudioSession(wantedSession)
   if (isNativeApp()) {
@@ -306,19 +322,6 @@ export function claimPlaybackSessionFromGesture(): void {
 
 export function claimPlayAndRecordSessionFromGesture(): void {
   wantedSession = 'play-and-record'
-  // Park leftover Click/Drums so we can write a record-capable session.
-  // The playback statechange handler would otherwise resume the keep-alive
-  // and steal the category back to .playback before getUserMedia.
-  holdPlaybackSuspended = true
-  releasePlaybackGraph()
-  const play = playback
-  if (play && contextState(play) === 'running') {
-    try {
-      void play.suspend()
-    } catch {
-      /* already closed */
-    }
-  }
   writeAudioSession('play-and-record')
   if (isNativeApp()) stopSilentHtmlAudio()
 }
@@ -326,6 +329,10 @@ export function claimPlayAndRecordSessionFromGesture(): void {
 export function restorePlaybackSessionAfterMic(): void {
   if (countLiveMicTracks().live > 0) return
   holdPlaybackSuspended = false
+  if (isNativeApp()) {
+    wantedSession = 'play-and-record'
+    return
+  }
   wantedSession = 'playback'
   writeAudioSession('playback', true)
 }
@@ -354,6 +361,15 @@ export function resetAudioSessionForTests(): void {
   holdPlaybackSuspended = false
   captureAtEpoch = -1
   playbackRebuildThisArm = false
+  clockMarkT = 0
+  clockMarkAt = 0
+  lastRecreateAt = 0
+  recreatesInWindow = 0
+  recoverInFlight = null
+  if (routeQuietTimer) {
+    clearTimeout(routeQuietTimer)
+    routeQuietTimer = 0
+  }
   resetAudioEventsForTests()
   resetNativeAudioSessionForTests()
   releasePlaybackGraph()
@@ -375,10 +391,20 @@ export function resetAudioSessionForTests(): void {
 function createContext(): AudioContext {
   const Ctor = getAudioCtor()
   if (!Ctor) throw Object.assign(new Error('NO_AUDIO'), { code: 'unavailable' })
+  const hw = nativeHardwareSampleRate()
+  const snap = peekNativeAudioSession()
+  if (sessionIsUnsafeForContext(snap)) {
+    noteAudioEvent(`ctx create unsafe hw=${hw ?? '—'} ${formatNativeSession(snap)}`)
+  }
   try {
+    if (hw && hw >= 24000) return new Ctor({ latencyHint: 'interactive', sampleRate: hw })
     return new Ctor({ latencyHint: 'interactive' })
   } catch {
-    return new Ctor()
+    try {
+      return new Ctor({ latencyHint: 'interactive' })
+    } catch {
+      return new Ctor()
+    }
   }
 }
 
@@ -400,20 +426,46 @@ export function playSilentUnlock(ctx: AudioContext): void {
 }
 
 function hardwareMismatch(ctx: AudioContext): boolean {
-  const hw = nativeHardwareSampleRate()
-  if (!hw) return false
-  return Math.abs(ctx.sampleRate - hw) > 1
+  return sampleRateMismatch(ctx.sampleRate, nativeHardwareSampleRate())
+}
+
+export function playbackFrozenMs(ctx: AudioContext | null): number {
+  if (!ctx) return 0
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  const t = ctx.currentTime
+  if (!clockMarkAt) {
+    clockMarkT = t
+    clockMarkAt = now
+    return 0
+  }
+  if (t > clockMarkT + 0.002) {
+    timeAdvancing = true
+    clockMarkT = t
+    clockMarkAt = now
+    lastPlaybackTime = t
+    lastPlaybackCheck = now
+    return 0
+  }
+  timeAdvancing = false
+  return now - clockMarkAt
 }
 
 function playbackIsStale(ctx: AudioContext): boolean {
-  const state = contextState(ctx)
-  if (state === 'interrupted' || state === 'closed') return true
-  return hardwareMismatch(ctx)
+  return shouldRecreatePlaybackGraph({
+    ctxRate: ctx.sampleRate,
+    ctxState: contextState(ctx),
+    hwRate: nativeHardwareSampleRate(),
+    snap: peekNativeAudioSession(),
+    frozenMs: playbackFrozenMs(ctx),
+    holdSuspended: holdPlaybackSuspended,
+  })
 }
 
 function retirePlayback(reason: string): void {
   const ctx = playback
   playback = null
+  clockMarkT = 0
+  clockMarkAt = 0
   releasePlaybackGraph()
   for (const listener of playbackRetireListeners) {
     try {
@@ -433,7 +485,15 @@ function retirePlayback(reason: string): void {
 }
 
 function recreatePlaybackOnce(reason: string): AudioContext {
-  if (playbackRebuildThisArm && playback && contextState(playback) !== 'closed') {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  if (now - lastRecreateAt < 2000) recreatesInWindow += 1
+  else recreatesInWindow = 1
+  lastRecreateAt = now
+  if (playbackRebuildThisArm && playback && !hardwareMismatch(playback) && contextState(playback) !== 'closed') {
+    return playback
+  }
+  if (recreatesInWindow > 4 && playback && contextState(playback) !== 'closed') {
+    noteAudioEvent(`ctx recreate skipped storm ${reason}`)
     return playback
   }
   playbackRebuildThisArm = true
@@ -442,6 +502,46 @@ function recreatePlaybackOnce(reason: string): AudioContext {
   recoveries += 1
   noteAudioEvent(`ctx recreate ${reason}`)
   return getPlaybackAudioContext()
+}
+
+export async function recoverPlaybackClock(reason: string): Promise<AudioContext | null> {
+  if (recoverInFlight) return recoverInFlight
+  recoverInFlight = (async () => {
+    try {
+      await refreshNativeAudioSession()
+      await waitForSafeNativeRoute()
+      let play = playback && contextState(playback) !== 'closed' ? playback : null
+      if (!play) {
+        if (sessionIsUnsafeForContext(peekNativeAudioSession())) {
+          noteAudioEvent(`ctx recover wait unsafe ${reason}`)
+          return null
+        }
+        play = getPlaybackAudioContext()
+      }
+      if (sessionIsUnsafeForContext(peekNativeAudioSession())) {
+        noteAudioEvent(`ctx recover still unsafe ${reason} ${formatNativeSession(peekNativeAudioSession())}`)
+      } else if (playbackIsStale(play)) {
+        const hw = nativeHardwareSampleRate()
+        play = recreatePlaybackOnce(
+          hardwareMismatch(play)
+            ? `sr-mismatch ctx=${play.sampleRate} hw=${hw ?? '—'}`
+            : `${reason}-${contextState(play)}-frozen${Math.round(playbackFrozenMs(play))}`,
+        )
+      }
+      if (!holdPlaybackSuspended) {
+        resumeFromGesture(play)
+        playSilentUnlock(play)
+        holdPlaybackGraph()
+      }
+      noteAudioEvent(
+        `ctx recover ${reason} state=${contextState(play)} sr=${play.sampleRate} t=${play.currentTime.toFixed(4)} av=${formatNativeSession(peekNativeAudioSession())}`,
+      )
+      return play
+    } finally {
+      recoverInFlight = null
+    }
+  })()
+  return recoverInFlight
 }
 
 export function stopMediaTracks(stream: MediaStream | null | undefined): void {
@@ -604,6 +704,10 @@ export function prepareCaptureFromGesture(): void {
  */
 export async function awaitPlayAndRecordForMic(): Promise<void> {
   await awaitNativePlayAndRecord()
+  await waitForSafeNativeRoute()
+  if (sessionIsUnsafeForContext(peekNativeAudioSession())) {
+    noteAudioEvent(`capture wait still unsafe ${formatNativeSession(peekNativeAudioSession())}`)
+  }
   const ctx = ensureCaptureContextAfterSession()
   if (contextNeedsResume(ctx) || ctx.state !== 'running') {
     await resumeCtx(ctx)
@@ -651,10 +755,16 @@ export function getCaptureAudioContext(): AudioContext {
 export function getPlaybackAudioContext(): AudioContext {
   if (playback && contextState(playback) !== 'closed') return playback
   claimPlaybackSessionFromGesture()
+  const snap = peekNativeAudioSession()
+  if (sessionIsUnsafeForContext(snap)) {
+    noteAudioEvent(`playback create on unsafe route ${formatNativeSession(snap)}`)
+  }
   playback = createContext()
   wirePlayback(playback)
   wireLifecycle()
-  noteAudioEvent(`playback new sr=${playback.sampleRate} state=${playback.state}`)
+  clockMarkT = playback.currentTime
+  clockMarkAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  noteAudioEvent(`playback new sr=${playback.sampleRate} state=${playback.state} av=${formatNativeSession(snap)}`)
   return playback
 }
 
@@ -817,14 +927,20 @@ function sleep(ms: number): Promise<void> {
 export async function waitUntilPlaybackRunning(ctx?: AudioContext | BaseAudioContext | null): Promise<boolean> {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now()
   await waitNativeAudioSession()
+  await waitForSafeNativeRoute()
+  await refreshNativeAudioSession()
   rebuildPlaybackIfInterrupted()
   let play =
     ctx && contextState(ctx as AudioContext) !== 'closed' ? (ctx as AudioContext) : playback
   if (!play || contextState(play) === 'closed') {
     play = getPlaybackAudioContext()
   }
-  if (playbackIsStale(play)) {
-    play = recreatePlaybackOnce(`wait-${contextState(play)}`)
+  if (playbackIsStale(play) || sessionIsUnsafeForContext(peekNativeAudioSession())) {
+    play = recreatePlaybackOnce(
+      hardwareMismatch(play)
+        ? `sr-mismatch ctx=${play.sampleRate} hw=${nativeHardwareSampleRate() ?? '—'}`
+        : `wait-${contextState(play)}`,
+    )
   }
   resumeFromGesture(play)
   playSilentUnlock(play)
@@ -833,30 +949,32 @@ export async function waitUntilPlaybackRunning(ctx?: AudioContext | BaseAudioCon
   )
   const deadline = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + NATIVE_SESSION_WAIT_MS
   while ((typeof performance !== 'undefined' ? performance.now() : Date.now()) < deadline) {
-    if (contextState(play) === 'interrupted') {
+    if (contextState(play) === 'interrupted' || playbackFrozenMs(play) >= CLOCK_STALE_MS) {
       resumeFromGesture(play)
       playSilentUnlock(play)
-      if (playbackIsStale(play)) play = recreatePlaybackOnce('wait-interrupted')
+      if (playbackIsStale(play)) play = recreatePlaybackOnce('wait-stale')
     }
-    if (contextState(play) === 'running') break
+    if (contextState(play) === 'running' && playbackFrozenMs(play) < CLOCK_STALE_MS && !hardwareMismatch(play)) {
+      break
+    }
     await resumeCtx(play)
-    if (contextState(play) === 'running') break
+    if (contextState(play) === 'running' && !hardwareMismatch(play)) break
     await sleep(40)
     if (playback && play !== playback) play = playback
   }
   const elapsed = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
-  if (contextState(play) === 'running') {
+  if (contextState(play) === 'running' && !hardwareMismatch(play)) {
     holdPlaybackGraph()
     noteAudioEvent(`play ready ${elapsed}ms t=${play.currentTime.toFixed(4)} sr=${play.sampleRate}`)
     return true
   }
   if (playbackIsStale(play) || contextNeedsResume(play)) {
-    play = recreatePlaybackOnce(`timeout-${contextState(play)}`)
+    play = recreatePlaybackOnce(`timeout-${contextState(play)}-sr${play.sampleRate}`)
     resumeFromGesture(play)
     playSilentUnlock(play)
     await resumeCtx(play)
   }
-  noteAudioEvent(`play still ${contextState(play)} after ${elapsed}ms t=${play.currentTime.toFixed(4)}`)
+  noteAudioEvent(`play still ${contextState(play)} after ${elapsed}ms t=${play.currentTime.toFixed(4)} sr=${play.sampleRate}`)
   holdPlaybackGraph()
   return contextState(play) !== 'closed'
 }
@@ -973,15 +1091,24 @@ function exposeAudioDebug(): void {
 }
 
 function resumeAfterNativeInterruption(event: string): void {
+  if (event === 'route-change') {
+    if (typeof window === 'undefined') {
+      void recoverPlaybackClock('route-change')
+      return
+    }
+    if (routeQuietTimer) window.clearTimeout(routeQuietTimer)
+    routeQuietTimer = window.setTimeout(() => {
+      routeQuietTimer = 0
+      void recoverPlaybackClock('route-change')
+    }, ROUTE_QUIET_MS)
+    return
+  }
   if (event !== 'interrupt-ended' && event !== 'interrupt-resume') return
   if (capture && contextNeedsResume(capture)) {
     noteAudioEvent('capture resume after interrupt')
     void capture.resume().catch((error) => noteAudioError(error, 'capture.interrupt-resume'))
   }
-  if (holdPlaybackSuspended) return
-  if (!playback) return
-  noteAudioEvent('ctx resume after interrupt')
-  resumeFromGesture(playback)
+  void recoverPlaybackClock(event)
 }
 
 function wireLifecycle(): void {
