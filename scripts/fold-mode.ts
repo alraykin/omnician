@@ -21,6 +21,9 @@ import {
   foldLaptopGridMetrics,
   foldNeedleHidden,
   foldNeedleX,
+  foldLandscapeFrame,
+  hingeCenterX,
+  isWideFoldableLandscape,
   FOLD_GRID_ROWS,
   FOLD_PEG_H,
   layoutForTool,
@@ -260,6 +263,10 @@ assert.doesNotMatch(tentSrc, /rotate\(180deg\)/)
 assert.doesNotMatch(tentSrc, /data-fold-face/)
 assert.match(tentSrc, /data-fold-tent/)
 assert.match(tentSrc, /ClickPendulum/)
+assert.match(tentSrc, /data-fold-tent-wheel/)
+assert.match(tentSrc, /FoldTempoColumn/)
+assert.match(tentSrc, /onTap/)
+assert.doesNotMatch(tentSrc, /data-fold-tent-minus/)
 const pendulumSrc = readFileSync(new URL('../src/components/fold/ClickPendulum.tsx', import.meta.url), 'utf8')
 assert.match(pendulumSrc, /data-fold-pendulum/)
 assert.match(pendulumSrc, /pendulumNormFromBeatPhase/)
@@ -287,6 +294,16 @@ assert.doesNotMatch(chromeSrc, /FoldModeButton/)
 assert.match(chromeSrc, /DuoRail/)
 assert.match(chromeSrc, /useCoverPortraitRail/)
 assert.match(chromeSrc, /duo-cover-shell/)
+assert.match(chromeSrc, /--header-tools-right/)
+
+assert.match(cssSrc, /data-fold-wide-landscape/)
+assert.match(cssSrc, /--fold-frame-left/)
+assert.match(cssSrc, /--fold-hinge-x/)
+assert.match(cssSrc, /viewport-segment-width 1 0/)
+assert.match(cssSrc, /html\[data-fold-layout='laptop'\] \[data-overlay-host\]/)
+
+const foldSyncSrc = readFileSync(new URL('../src/components/fold/FoldSync.tsx', import.meta.url), 'utf8')
+assert.match(foldSyncSrc, /applyFoldGeometry/)
 
 const railSrc = readFileSync(new URL('../src/components/DuoRail.tsx', import.meta.url), 'utf8')
 assert.match(railSrc, /data-duo-rail/)
@@ -341,6 +358,35 @@ assert.match(foldShellSrc, /data-fold-crease/)
 assert.doesNotMatch(foldShellSrc, /data-fold-crease-line/)
 assert.doesNotMatch(foldShellSrc, /bg-white\/28/)
 
+{
+  const mid = hingeCenterX({ width: 890 })
+  assert.equal(mid, 445)
+  const segs = hingeCenterX({
+    width: 890,
+    segments: [
+      { x: 0, y: 0, width: 430, height: 626 },
+      { x: 460, y: 0, width: 430, height: 626 },
+    ],
+  })
+  assert.equal(segs, 445)
+  const offset = hingeCenterX({
+    width: 900,
+    segments: [
+      { x: 0, y: 0, width: 400, height: 600 },
+      { x: 480, y: 0, width: 420, height: 600 },
+    ],
+  })
+  assert.equal(offset, 440)
+  const frame = foldLandscapeFrame({ width: 890, hingeX: 445, leftInset: 12, rightInset: 88 })
+  assert.equal(frame.left + frame.half, 445, 'frame center sits on the hinge')
+  assert.equal(frame.left, 445 - frame.half)
+  assert.ok(frame.left >= 12)
+  assert.ok(frame.left + frame.width <= 890 - 88)
+  assert.equal(isWideFoldableLandscape(890, 626), true)
+  assert.equal(isWideFoldableLandscape(626, 890), false)
+  assert.equal(isWideFoldableLandscape(390, 844), false)
+}
+
 assert.equal(clickUsesHingeSplit('book', 890, 626), true)
 assert.equal(clickUsesHingeSplit('off', 890, 626), true, 'inner landscape / partial fold')
 assert.equal(clickUsesHingeSplit('tent', 678, 466), false)
@@ -362,8 +408,9 @@ assert.doesNotMatch(pickerSrc, /data-fold-button/)
 
 const bookSrc = readFileSync(new URL('../src/components/fold/TunerBook.tsx', import.meta.url), 'utf8')
 assert.match(bookSrc, /data-fold-tuner-scale/)
-assert.match(bookSrc, /right-\[calc\(50%\+16px\)\]/)
-assert.match(bookSrc, /left-\[calc\(50%\+16px\)\]/)
+assert.match(bookSrc, /--fold-hinge-x/)
+assert.match(bookSrc, /right-\[calc\(100%-var\(--fold-hinge-x,50%\)\+16px\)\]/)
+assert.match(bookSrc, /left-\[calc\(var\(--fold-hinge-x,50%\)\+16px\)\]/)
 assert.match(bookSrc, /data-fold-pegs/)
 assert.match(bookSrc, /--fold-safe-bottom/)
 assert.doesNotMatch(bookSrc, /top-\[624px\]/)

@@ -73,7 +73,7 @@ export function TunerBook({
         <span
           data-fold-note-letter
           className={cn(
-            'absolute right-[calc(50%+16px)] text-[clamp(4.5rem,14dvh,8.5rem)] font-extrabold leading-none tracking-tight',
+            'absolute right-[calc(100%-var(--fold-hinge-x,50%)+16px)] text-[clamp(4.5rem,14dvh,8.5rem)] font-extrabold leading-none tracking-tight',
             inTune && live ? 'text-emerald-300' : live ? 'text-white' : 'text-white/30',
           )}
         >
@@ -82,7 +82,7 @@ export function TunerBook({
         <span
           data-fold-note-octave
           className={cn(
-            'absolute left-[calc(50%+16px)] text-[clamp(4.5rem,14dvh,8.5rem)] font-extrabold leading-none tracking-tight text-slate-300',
+            'absolute left-[calc(var(--fold-hinge-x,50%)+16px)] text-[clamp(4.5rem,14dvh,8.5rem)] font-extrabold leading-none tracking-tight text-slate-300',
             inTune && live && 'text-emerald-300/80',
           )}
         >
@@ -109,11 +109,14 @@ export function TunerBook({
         className="absolute inset-x-0 z-20 flex h-[var(--fold-peg-h)] items-center gap-3"
         style={{
           bottom: 'max(12px, var(--fold-safe-bottom))',
-          paddingLeft: '40px',
-          paddingRight: 'max(24px, var(--fold-status-right))',
+          paddingLeft: 'max(40px, var(--fold-frame-left, 40px))',
+          paddingRight: 'max(24px, calc(100vw - var(--fold-frame-left, 0px) - var(--fold-frame-width, 100vw)))',
         }}
       >
-        <div className="flex h-full min-w-0 flex-1 items-center gap-2" style={{ maxWidth: 'calc(50% - 28px)' }}>
+        <div
+          className="flex h-full min-w-0 flex-1 items-center gap-2"
+          style={{ maxWidth: 'calc(var(--fold-hinge-x, 50%) - var(--fold-frame-left, 0px) - 28px)' }}
+        >
           {leftPegs.map((peg) => (
             <PegChip
               key={peg.id}
@@ -201,10 +204,9 @@ function BookScale({
       }
       const node = needleRef.current
       if (node) {
-        const pct = (shownRef.current / 50) * 50
         const inDead = Math.abs(shownRef.current) < 2
         const showInDead = inTuneRef.current && Math.abs(shownRef.current) <= 1.05
-        node.style.left = `${50 + pct}%`
+        node.style.left = `calc(var(--fold-hinge-x, 50%) + ${shownRef.current / 50} * var(--fold-needle-reach, 40vw))`
         node.style.opacity = inDead && !showInDead ? '0' : liveRef.current ? '1' : '0.35'
       }
       raf = requestAnimationFrame(tick)
@@ -220,8 +222,8 @@ function BookScale({
       data-fold-tuner-scale
       className="absolute z-10 h-[90px]"
       style={{
-        left: 'max(1.5rem, var(--fold-safe-left))',
-        right: 'max(1.5rem, var(--fold-status-right))',
+        left: 0,
+        right: 0,
         top: 'min(52dvh, calc(100dvh - var(--fold-peg-h) - max(12px, var(--fold-safe-bottom)) - 118px))',
       }}
     >
@@ -230,21 +232,24 @@ function BookScale({
         <span
           key={mark}
           className="absolute top-[18px] w-px -translate-x-1/2 bg-white/35"
-          style={{ left: `${50 + (mark / 50) * 50}%`, height: Math.abs(mark) % 20 === 0 ? 22 : 12 }}
+          style={{
+            left: `calc(var(--fold-hinge-x, 50%) + ${mark / 50} * var(--fold-needle-reach, 40vw))`,
+            height: Math.abs(mark) % 20 === 0 ? 22 : 12,
+          }}
         />
       ))}
       {marks.filter((mark) => Math.abs(mark) >= 10).map((mark) => (
         <span
           key={`l${mark}`}
           className="absolute top-[52px] -translate-x-1/2 text-[0.62rem] tabular-nums text-slate-500"
-          style={{ left: `${50 + (mark / 50) * 50}%` }}
+          style={{ left: `calc(var(--fold-hinge-x, 50%) + ${mark / 50} * var(--fold-needle-reach, 40vw))` }}
         >
           {mark > 0 ? `+${mark}` : mark}
         </span>
       ))}
       <span
         className={cn(
-          'absolute left-1/2 top-[10px] h-10 w-px -translate-x-1/2',
+          'absolute left-[var(--fold-hinge-x,50%)] top-[10px] h-10 w-px -translate-x-1/2',
           inTune && live ? 'bg-emerald-300' : 'bg-[#A855F7]/70',
         )}
       />

@@ -15,8 +15,14 @@ const YIN_THRESHOLD_HIGH = 0.1
 const CANDIDATE_CMND = 0.38
 const MIN_CLARITY = 0.88
 const MIN_CLARITY_BASS = 0.82
+const MIN_CLARITY_MID = 0.82
 const MIN_CLARITY_SUB = 0.76
-const MIN_RMS = 0.0022
+const MIN_RMS = 0.00035
+const NOISE_FLOOR_INIT = 0.00025
+const NOISE_FLOOR_MIN = 0.00008
+const NOISE_FLOOR_MAX = 0.008
+const NOISE_GATE_RATIO = 2.6
+const NOISE_GATE_OFFSET = 0.00015
 const HP_HZ = 6
 const LP_HZ = 8000
 
@@ -35,10 +41,32 @@ function snapWindow(needed) {
   return MAX_WINDOW
 }
 
+function periodsForHz(hz) {
+  if (hz < 28) return 3.2
+  if (hz < 50) return 3.0
+  if (hz < 90) return 2.8
+  if (hz < 180) return 2.6
+  if (hz < 260) return 2.5
+  return 2.2
+}
+
 function windowForHz(hz, rate) {
-  const f = hz && hz > 0 ? hz : 28
-  const periods = f < 28 ? 2.6 : f < 50 ? 2.8 : f < 90 ? 2.6 : f < 180 ? 2.4 : 2.2
-  return snapWindow(Math.ceil((rate / f) * periods))
+  const f = hz && hz > 0 ? hz : 22
+  return snapWindow(Math.ceil((rate / f) * periodsForHz(f)))
+}
+
+function noiseGate(floor) {
+  return Math.max(MIN_RMS, floor * NOISE_GATE_RATIO + NOISE_GATE_OFFSET)
+}
+
+function updateNoiseFloor(scratch, rms, voiced) {
+  if (!voiced && rms > 0) {
+    const alpha = rms < scratch.noiseFloor ? 0.06 : 0.01
+    scratch.noiseFloor += (rms - scratch.noiseFloor) * alpha
+    if (scratch.noiseFloor < NOISE_FLOOR_MIN) scratch.noiseFloor = NOISE_FLOOR_MIN
+    if (scratch.noiseFloor > NOISE_FLOOR_MAX) scratch.noiseFloor = NOISE_FLOOR_MAX
+  }
+  return noiseGate(scratch.noiseFloor)
 }
 
 function minHzForWindow(n, rate) {
@@ -404,6 +432,7 @@ function pickAmong(yin, hpsHz, buffer, rate, minHz) {
 function clarityFloor(hz) {
   if (hz < 32) return MIN_CLARITY_SUB
   if (hz < 55) return MIN_CLARITY_BASS
+  if (hz < 260) return MIN_CLARITY_MID
   return MIN_CLARITY
 }
 
@@ -478,7 +507,12 @@ function runYinHps(buffer, rate, scratch, minHz, maxHz) {
 }
 
 function estimatePitch(buffer, rate, scratch, prevHz) {
-  if (localRms(buffer, 0, buffer.length) < MIN_RMS) return { frequency: 0, clarity: 0 }
+  const energy = localRms(buffer, 0, buffer.length)
+  const gate = noiseGate(scratch.noiseFloor || NOISE_FLOOR_INIT)
+  if (energy < gate) {
+    updateNoiseFloor(scratch, energy, false)
+    return { frequency: 0, clarity: 0 }
+  }
   const win = Math.min(buffer.length, windowForHz(prevHz, rate))
   const rawBuf = sliceTail(buffer, win)
   const buf = peakNormalize(rawBuf, scratch.window)
@@ -512,8 +546,10 @@ function estimatePitch(buffer, rate, scratch, prevHz) {
   }
   const picked = pickEstimate(high, low, prevHz, buf, rate)
   if (picked.frequency > 0 && picked.clarity < clarityFloor(picked.frequency)) {
+    updateNoiseFloor(scratch, energy, false)
     return { frequency: 0, clarity: picked.clarity }
   }
+  if (picked.frequency <= 0) updateNoiseFloor(scratch, energy, false)
   return picked
 }
 
@@ -575,6 +611,7 @@ class PitchProcessor extends AudioWorkletProcessor {
       im: new Float32Array(FFT_MAX),
       mag: new Float32Array(FFT_MAX),
       window: new Float32Array(MAX_WINDOW),
+      noiseFloor: NOISE_FLOOR_INIT,
     }
     this.write = 0
     this.filled = 0
@@ -650,7 +687,7 @@ class PitchProcessor extends AudioWorkletProcessor {
     if (src < 0) src += MAX_WINDOW
     for (let i = 0; i < window; i += 1) this.view[i] = this.ring[(src + i) % MAX_WINDOW]
     const view = this.view.subarray(0, window)
-    const rms = localRms(view, Math.max(0, window - 512), window)
+    const rms = localRms(view, Math.max(0, window - 2048), window)
     const estimate = estimatePitch(view, sampleRate, this.scratch, this.prevHz)
     if (estimate.frequency > 0) this.prevHz = estimate.frequency
     else if (rms < MIN_RMS) this.prevHz = null

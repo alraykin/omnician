@@ -186,6 +186,13 @@ assert.ok(
   'iOS getUserMedia must wait for playAndRecord',
 )
 assert.match(micSrc, /capture resume after gum/)
+assert.match(micSrc, /echoCancellation: false/)
+assert.match(micSrc, /noiseSuppression: false/)
+assert.match(micSrc, /autoGainControl: false/)
+assert.match(micSrc, /voiceIsolation: false/)
+assert.match(micSrc, /TUNER_INPUT_GAIN_DB = 12/)
+assert.match(micSrc, /createWaveShaper/)
+assert.match(micSrc, /export function connectRawInput/)
 assert.ok(
   micSrc.indexOf('mediaDevices.getUserMedia') < micSrc.indexOf('capture resume after gum'),
   'after getUserMedia, resume the capture context once — do not setSession',

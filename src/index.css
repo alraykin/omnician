@@ -74,6 +74,16 @@
   --cluster-clear-height: 3.35rem;
   --duo-status-strip: 0px;
   --duo-rail-width: 4.25rem;
+  --header-tools-right: var(--cluster-clear-right, 0px);
+  --viewport-segment-0-left: env(viewport-segment-left 0 0, 0px);
+  --viewport-segment-0-width: env(viewport-segment-width 0 0, 0px);
+  --viewport-segment-1-left: env(viewport-segment-left 1 0, 0px);
+  --viewport-segment-1-width: env(viewport-segment-width 1 0, 0px);
+  --fold-hinge-x: 50%;
+  --fold-hinge-pct: 50%;
+  --fold-frame-left: var(--safe-left);
+  --fold-frame-width: 100%;
+  --fold-needle-reach: 40vw;
   color-scheme: dark;
 }
 
@@ -181,6 +191,28 @@ html[data-duo-display='outer'] {
 html[data-fold-layout='book'],
 html[data-fold-layout='laptop'] {
   --cluster-clear-right: max(5.5rem, var(--safe-right), env(safe-area-inset-right, 0px));
+}
+
+/* Unfolded inner landscape: main content is a symmetric frame centered on the hinge. */
+html[data-fold-wide-landscape='1'] {
+  --header-tools-right: 0px;
+}
+
+html[data-fold-wide-landscape='1'] .safe-shell:not(.duo-cover-shell) {
+  padding-left: var(--fold-frame-left, var(--safe-left));
+  padding-right: calc(100vw - var(--fold-frame-left, 0px) - var(--fold-frame-width, 100vw));
+}
+
+html[data-fold-wide-landscape='1'] .safe-shell:not(.duo-cover-shell) header {
+  padding-right: 0;
+}
+
+html[data-fold-wide-landscape='1'] [data-rhythm-layout][data-click-split='hinge'] {
+  width: 100%;
+}
+
+html[data-fold-wide-landscape='1'] [data-rhythm-layout][data-rhythm-mode='drums'] {
+  width: 100%;
 }
 
 html[data-fold-layout='laptop'] {

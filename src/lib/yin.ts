@@ -4,8 +4,8 @@
  * multi-candidate picking and an HPS octave check so a weak/missing
  * fundamental (bass, drop tunings) is not read as 2f/3f.
  *
- * Adaptive window: ≥ ~2.6 periods of the lowest target (E0 ≈ 20.6 Hz →
- * ~100–150 ms at 48 kHz); shorter windows for high strings.
+ * Adaptive window: ≥ ~3 periods of the lowest target (E0 ≈ 20.6 Hz →
+ * ~150 ms at 48 kHz); 7/8-string and bass keep a longer window.
  */
 
 export const MIN_HZ = 16
@@ -24,8 +24,15 @@ export const YIN_THRESHOLD_HIGH = 0.1
 export const CANDIDATE_CMND = 0.38
 export const MIN_CLARITY = 0.88
 export const MIN_CLARITY_BASS = 0.82
+export const MIN_CLARITY_MID = 0.82
 export const MIN_CLARITY_SUB = 0.76
-export const MIN_RMS = 0.0022
+/** Hard silence floor. Adaptive noise tracking sits above this. ~-69 dBFS RMS. */
+export const MIN_RMS = 0.00035
+export const NOISE_FLOOR_INIT = 0.00025
+export const NOISE_FLOOR_MIN = 0.00008
+export const NOISE_FLOOR_MAX = 0.008
+export const NOISE_GATE_RATIO = 2.6
+export const NOISE_GATE_OFFSET = 0.00015
 export const CLARITY_K = 0.9
 
 export type PitchEstimate = {
@@ -42,6 +49,7 @@ export type PitchScratch = {
   im: Float32Array
   mag: Float32Array
   window: Float32Array
+  noiseFloor: number
 }
 
 export type YinResult = PitchEstimate & {
@@ -59,7 +67,22 @@ export function createPitchScratch(maxWindow = MAX_WINDOW): PitchScratch {
     im: new Float32Array(FFT_MAX),
     mag: new Float32Array(FFT_MAX),
     window: new Float32Array(maxWindow),
+    noiseFloor: NOISE_FLOOR_INIT,
   }
+}
+
+export function noiseGate(floor: number): number {
+  return Math.max(MIN_RMS, floor * NOISE_GATE_RATIO + NOISE_GATE_OFFSET)
+}
+
+/** Track quiet background so a weak G3 still passes without opening up to hiss. */
+export function updateNoiseFloor(scratch: PitchScratch, rms: number, voiced: boolean): number {
+  if (!voiced && rms > 0) {
+    const alpha = rms < scratch.noiseFloor ? 0.06 : 0.01
+    scratch.noiseFloor += (rms - scratch.noiseFloor) * alpha
+    scratch.noiseFloor = Math.max(NOISE_FLOOR_MIN, Math.min(NOISE_FLOOR_MAX, scratch.noiseFloor))
+  }
+  return noiseGate(scratch.noiseFloor)
 }
 
 export function lowDecimateFactor(sampleRate: number): number {
@@ -77,11 +100,19 @@ function snapWindow(needed: number): number {
   return MAX_WINDOW
 }
 
-/** Adaptive analysis window: ≥2.6 periods on lows (~128 ms at E0 / 48 kHz). */
+export function periodsForHz(hz: number): number {
+  if (hz < 28) return 3.2
+  if (hz < 50) return 3.0
+  if (hz < 90) return 2.8
+  if (hz < 180) return 2.6
+  if (hz < 260) return 2.5
+  return 2.2
+}
+
+/** Adaptive analysis window: ≥3 periods on lows (~150 ms at E0 / 48 kHz). */
 export function windowForHz(hz: number | null, sampleRate: number): number {
-  const f = hz && hz > 0 ? hz : 28
-  const periods = f < 28 ? 2.6 : f < 50 ? 2.8 : f < 90 ? 2.6 : f < 180 ? 2.4 : 2.2
-  return snapWindow(Math.ceil((sampleRate / f) * periods))
+  const f = hz && hz > 0 ? hz : 22
+  return snapWindow(Math.ceil((sampleRate / f) * periodsForHz(f)))
 }
 
 export function minHzForWindow(n: number, sampleRate: number): number {
@@ -577,6 +608,7 @@ function pickAmong(
 function clarityFloor(hz: number): number {
   if (hz < 32) return MIN_CLARITY_SUB
   if (hz < 55) return MIN_CLARITY_BASS
+  if (hz < 260) return MIN_CLARITY_MID
   return MIN_CLARITY
 }
 
@@ -688,7 +720,11 @@ export function estimatePitch(
   prevHz: number | null = null,
 ): PitchEstimate {
   const energy = localRms(buffer)
-  if (energy < MIN_RMS) return { frequency: 0, clarity: 0 }
+  const gate = noiseGate(scratch.noiseFloor)
+  if (energy < gate) {
+    updateNoiseFloor(scratch, energy, false)
+    return { frequency: 0, clarity: 0 }
+  }
 
   const win = Math.min(buffer.length, windowForHz(prevHz, sampleRate))
   const rawBuf = sliceTail(buffer, win)
@@ -739,8 +775,10 @@ export function estimatePitch(
 
   const picked = pickEstimate(high, low, prevHz, buf, sampleRate)
   if (picked.frequency > 0 && picked.clarity < clarityFloor(picked.frequency)) {
+    updateNoiseFloor(scratch, energy, false)
     return { frequency: 0, clarity: picked.clarity }
   }
+  if (picked.frequency <= 0) updateNoiseFloor(scratch, energy, false)
   return picked
 }
 

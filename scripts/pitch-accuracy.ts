@@ -10,6 +10,7 @@ import {
   MIN_WINDOW,
   createPitchScratch,
   estimateFromFilled,
+  periodsForHz,
   windowForHz,
 } from '../src/lib/yin.ts'
 import { filterBuffer } from '../src/lib/pitch-filter.ts'
@@ -103,6 +104,26 @@ function resample(input: Float32Array, fromRate: number, toRate: number): Float3
     const hi = Math.min(input.length - 1, lo + 1)
     const t = pos - lo
     out[i] = input[lo] * (1 - t) + input[hi] * t
+  }
+  return out
+}
+
+function scaleToPeakDbfs(samples: Float32Array, dbfs: number): Float32Array {
+  let peak = 0
+  for (let i = 0; i < samples.length; i += 1) peak = Math.max(peak, Math.abs(samples[i] ?? 0))
+  const target = 10 ** (dbfs / 20)
+  const gain = peak > 0 ? target / peak : 0
+  const out = new Float32Array(samples.length)
+  for (let i = 0; i < samples.length; i += 1) out[i] = (samples[i] ?? 0) * gain
+  return out
+}
+
+function whiteNoise(n: number, seed = 1): Float32Array {
+  const out = new Float32Array(n)
+  let rng = seed >>> 0
+  for (let i = 0; i < n; i += 1) {
+    rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0
+    out[i] = (rng / 4294967296) * 2 - 1
   }
   return out
 }
@@ -252,6 +273,23 @@ function report(ok: boolean, label: string, extra: string) {
 
 console.log('windows', Object.fromEntries(NOTES.map((n) => [n.name, RATES.map((sr) => windowForHz(n.hz, sr))])))
 
+{
+  const e0 = 20.601722307054366
+  const g3 = 195.99771799087463
+  for (const sr of [44100, 48000]) {
+    const unknown = windowForHz(null, sr)
+    const e0Win = windowForHz(e0, sr)
+    const g3Win = windowForHz(g3, sr)
+    const e0Periods = e0Win / (sr / e0)
+    const g3Periods = g3Win / (sr / g3)
+    const unknownPeriods = unknown / (sr / e0)
+    report(e0Periods >= 3, `E0 window @ ${sr}`, `${e0Win} samples / ${e0Periods.toFixed(2)} periods (need ≥3)`)
+    report(g3Periods >= 2.5, `G3 window @ ${sr}`, `${g3Win} samples / ${g3Periods.toFixed(2)} periods`)
+    report(unknownPeriods >= 3, `unknown-pitch window covers E0 @ ${sr}`, `${unknown} samples / ${unknownPeriods.toFixed(2)} periods`)
+    report(periodsForHz(e0) >= 3, `E0 period count`, `${periodsForHz(e0)}`)
+  }
+}
+
 console.log('\n==== synthesized harmonics ====')
 for (const sr of RATES) {
   console.log(`-- ${sr} Hz --`)
@@ -398,6 +436,58 @@ for (const sr of [44100, 48000]) {
       `med ${result.median.toFixed(2)}¢  lock ${Number.isFinite(result.lockMs) ? result.lockMs.toFixed(0) : '—'}ms  oct ${result.octave}  n ${result.n}`,
     )
   }
+}
+
+console.log('\n==== quiet G3 and guitar strings (-40 / -50 dBFS) ====')
+{
+  const guitar = NOTES
+  for (const sr of [44100, 48000]) {
+    for (const dbfs of [-40, -50] as const) {
+      const tone = scaleToPeakDbfs(harmonicTone(195.99771799087463, sr, 1.4, false), dbfs)
+      const result = runDetector(tone, sr, 195.99771799087463)
+      const ok =
+        Number.isFinite(result.median) &&
+        Math.abs(result.median) <= 3 &&
+        result.far === 0 &&
+        result.n >= 8
+      report(
+        ok,
+        `quiet G3 ${dbfs} dBFS @ ${sr}`,
+        `med ${result.median.toFixed(2)}¢  far ${result.far}  n ${result.n}`,
+      )
+    }
+    for (const note of guitar) {
+      const tone = scaleToPeakDbfs(harmonicTone(note.hz, sr, 1.2, note.hz <= 110), -40)
+      const result = runDetector(tone, sr, note.hz)
+      const ok =
+        Number.isFinite(result.median) &&
+        Math.abs(result.median) <= 3 &&
+        result.far === 0 &&
+        result.n >= 8
+      report(
+        ok,
+        `quiet ${note.name} -40 dBFS @ ${sr}`,
+        `med ${result.median.toFixed(2)}¢  far ${result.far}  n ${result.n}`,
+      )
+    }
+  }
+}
+
+console.log('\n==== quiet G3 stays precise (no snap to 0¢) ====')
+{
+  const g3 = 195.99771799087463
+  const sharp = g3 * 2 ** (3.5 / 1200)
+  const result = runDetector(scaleToPeakDbfs(harmonicTone(sharp, 48000, 1.3), -40), 48000, g3)
+  const ok = Number.isFinite(result.median) && Math.abs(result.median - 3.5) <= 1.2
+  report(ok, 'quiet G3 +3.5¢ stays off-center', `med ${result.median.toFixed(2)}¢ (expect ~+3.5, never 0)`)
+}
+
+console.log('\n==== noise does not lock a pitch ====')
+{
+  const noise = scaleToPeakDbfs(whiteNoise(Math.floor(48000 * 1.2), 7), -40)
+  const result = runDetector(noise, 48000, 196)
+  const ok = result.n === 0 || result.far === result.n
+  report(ok, 'white noise -40 dBFS', `n ${result.n}  far ${result.far}`)
 }
 
 console.log('\n==== no snap-to-zero (+3.5 ¢ E2) ====')

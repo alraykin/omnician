@@ -3,7 +3,8 @@ import { useLocation } from 'react-router-dom'
 
 import { useDuoOuterDisplay } from '@/hooks/useDuoLayout'
 import { useFoldChoice, useFoldLayout } from '@/hooks/useFoldMode'
-import { isFoldChoice, readFoldChoice, saveFoldChoice } from '@/lib/fold-mode'
+import { applyFoldGeometry, isFoldChoice, readFoldChoice, saveFoldChoice, subscribeFoldHardware } from '@/lib/fold-mode'
+import { subscribeViewport } from '@/lib/phone-viewport'
 import { startNativePosture } from '@/native/ios-posture'
 
 /** `?fold=` wins so screenshots and QA can force a pose. Otherwise the layout is automatic. */
@@ -35,6 +36,17 @@ export function FoldSync() {
       delete html.dataset.duoDisplay
     }
   }, [choice, layout, outer])
+
+  useEffect(() => {
+    const sync = () => applyFoldGeometry(window.innerWidth, window.innerHeight)
+    sync()
+    const a = subscribeFoldHardware(sync)
+    const b = subscribeViewport(sync)
+    return () => {
+      a()
+      b()
+    }
+  }, [layout, outer])
 
   return null
 }

@@ -1684,6 +1684,7 @@ export function RhythmPage() {
           getClock={getTransportClock}
           onTogglePlay={() => void startStop()}
           onBpm={changeBpm}
+          onTap={tapTempo}
           onCycleAccent={(beat) => {
             const next = cycleBeatAccent(current.beatAccents, beat, current.beats)
             previewClick(clickSound, beatAccentAt(next, beat), true)

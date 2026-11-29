@@ -691,7 +691,7 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
       if (sessionId !== session) return
       analyser.getFloatTimeDomainData(buffer)
       filterBuffer(buffer, ctx.sampleRate, filtered)
-      const signal = rms(filtered.subarray(filtered.length - 512))
+      const signal = rms(filtered.subarray(filtered.length - Math.min(filtered.length, 2048)))
       const estimate = estimateFromFilled(filtered, filtered.length, ctx.sampleRate, scratch, prevHz)
       if (estimate.frequency > 0) prevHz = estimate.frequency
       else if (signal < 0.002) prevHz = null

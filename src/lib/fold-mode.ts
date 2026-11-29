@@ -264,6 +264,96 @@ export function layoutForTool(
 }
 
 /** Top-half grid area: crease minus the 16px dead zone, minus the meta row. */
+/** Viewport X of the vertical fold/hinge. Segments win; otherwise mid-screen. */
+export function hingeCenterX(input: {
+  width: number
+  segments?: ViewportSegmentBox[] | null
+}): number {
+  const width = input.width
+  if (!(width > 0)) return 0
+  const segs = input.segments
+  if (segs && segs.length >= 2) {
+    const sorted = [...segs].sort((a, b) => a.x - b.x || a.y - b.y)
+    const a = sorted[0]
+    const b = sorted[1]
+    if (a && b && Math.abs(a.y - b.y) < 8 && Math.abs(a.x - b.x) > 8) {
+      const mid = (a.x + a.width + b.x) / 2
+      if (Number.isFinite(mid) && mid > 0 && mid < width) return mid
+    }
+  }
+  return width / 2
+}
+
+/**
+ * Symmetric landscape frame whose visual center sits on the hinge,
+ * clipped by asymmetric safe-area / status-cluster insets.
+ */
+export function foldLandscapeFrame(input: {
+  width: number
+  hingeX: number
+  leftInset: number
+  rightInset: number
+}): { left: number; width: number; hingeX: number; half: number } {
+  const hingeX = Math.min(input.width, Math.max(0, input.hingeX))
+  const leftRoom = Math.max(8, hingeX - Math.max(0, input.leftInset))
+  const rightRoom = Math.max(8, input.width - hingeX - Math.max(0, input.rightInset))
+  const half = Math.min(leftRoom, rightRoom)
+  return { left: hingeX - half, width: half * 2, hingeX, half }
+}
+
+export function isWideFoldableLandscape(width: number, height: number): boolean {
+  return canUseFoldLayout(width, height) && width > height
+}
+
+function cssLengthPx(raw: string, fallback: number): number {
+  const value = raw.trim()
+  if (!value) return fallback
+  if (value.endsWith('rem')) return (Number.parseFloat(value) || 0) * 16
+  if (value.endsWith('%')) return fallback
+  if (value.endsWith('px')) {
+    const n = Number.parseFloat(value)
+    return Number.isFinite(n) ? n : fallback
+  }
+  const n = Number.parseFloat(value)
+  return Number.isFinite(n) ? n : fallback
+}
+
+function readEnvSegments(): ViewportSegmentBox[] | null {
+  if (typeof document === 'undefined') return null
+  const styles = getComputedStyle(document.documentElement)
+  const x0 = cssLengthPx(styles.getPropertyValue('--viewport-segment-0-left'), 0)
+  const w0 = cssLengthPx(styles.getPropertyValue('--viewport-segment-0-width'), 0)
+  const x1 = cssLengthPx(styles.getPropertyValue('--viewport-segment-1-left'), 0)
+  const w1 = cssLengthPx(styles.getPropertyValue('--viewport-segment-1-width'), 0)
+  if (w0 < 8 || w1 < 8) return null
+  return [
+    { x: x0, y: 0, width: w0, height: 1 },
+    { x: x1, y: 0, width: w1, height: 1 },
+  ]
+}
+
+/** Write hinge/frame CSS variables for landscape centering on the unfolded inner screen. */
+export function applyFoldGeometry(width: number, height: number): void {
+  if (typeof document === 'undefined') return
+  const html = document.documentElement
+  const segs = (typeof window === 'undefined' ? null : readSegments()) ?? readEnvSegments()
+  const hingeX = hingeCenterX({ width, segments: segs })
+  const styles = getComputedStyle(html)
+  const wide = isWideFoldableLandscape(width, height)
+  const leftInset = Math.max(12, cssLengthPx(styles.getPropertyValue('--safe-left'), 12))
+  const cluster = cssLengthPx(styles.getPropertyValue('--cluster-clear-right'), wide ? FOLD_STATUS_RIGHT_PX : 0)
+  const safeRight = cssLengthPx(styles.getPropertyValue('--safe-right'), 12)
+  const rightInset = Math.max(12, cluster, safeRight)
+  const frame = foldLandscapeFrame({ width, hingeX, leftInset: wide ? leftInset : 12, rightInset: wide ? rightInset : 12 })
+  html.style.setProperty('--fold-hinge-x', `${Math.round(hingeX)}px`)
+  html.style.setProperty('--fold-hinge-pct', `${((hingeX / Math.max(1, width)) * 100).toFixed(3)}%`)
+  html.style.setProperty('--fold-frame-left', `${Math.round(frame.left)}px`)
+  html.style.setProperty('--fold-frame-width', `${Math.round(frame.width)}px`)
+  html.style.setProperty('--fold-needle-reach', `${Math.round(Math.max(48, frame.half - 24))}px`)
+  if (wide) html.dataset.foldWideLandscape = '1'
+  else delete html.dataset.foldWideLandscape
+}
+
 export function foldLaptopGridMetrics(viewportHeight: number, metaHeight: number) {
   const crease = viewportHeight / 2
   const available = Math.max(0, crease - FOLD_DEAD_PX - Math.max(0, metaHeight))

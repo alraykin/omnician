@@ -88,6 +88,11 @@ try {
   assert.ok(leftBox && rightBox, 'Click hinge split columns rendered')
   assert.ok(Math.abs(leftBox.width - rightBox.width) < 8, `equal columns (L=${leftBox.width} R=${rightBox.width})`)
   assert.ok(rightBox.x - (leftBox.x + leftBox.width) >= 16, 'hinge gutter between columns')
+  const contentMid = (leftBox.x + rightBox.x + rightBox.width) / 2
+  assert.ok(
+    Math.abs(contentMid - FOLD_BOOK.width / 2) < 14,
+    `Click landscape center ${contentMid.toFixed(1)} must sit on the hinge ${FOLD_BOOK.width / 2}`,
+  )
   assert.equal(await page.locator('[data-click-split="hinge"] [data-transport-place="inline"]').count(), 0)
   const subdivBox = await page.locator('[data-click-split="hinge"] [data-section="subdivision"]').boundingBox()
   const barsBox = await page.locator('[data-click-split="hinge"] [data-rhythm-stack="stage"]').boundingBox()

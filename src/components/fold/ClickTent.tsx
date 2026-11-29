@@ -1,11 +1,9 @@
-import { Minus, Plus } from 'lucide-react'
-
 import { ClickPendulum } from '@/components/fold/ClickPendulum'
 import { FoldShell } from '@/components/fold/FoldShell'
+import { FoldTempoColumn } from '@/components/fold/FoldTempoColumn'
 import { ClickBeatCircles } from '@/components/rhythm/ClickBeatCircles'
 import { type PlayheadStore, type TransportClock } from '@/hooks/useRhythmEngine'
 import { meterLabel, type RhythmBar } from '@/lib/rhythm'
-import { activateOnPointer } from '@/lib/utils'
 
 export function ClickTent({
   bpm,
@@ -17,6 +15,7 @@ export function ClickTent({
   getClock,
   onTogglePlay,
   onBpm,
+  onTap,
   onCycleAccent,
 }: {
   bpm: number
@@ -28,6 +27,7 @@ export function ClickTent({
   getClock: () => TransportClock
   onTogglePlay: () => void
   onBpm: (next: number, tick?: boolean) => void
+  onTap: () => void
   onCycleAccent: (beat: number) => void
 }) {
   const shownBpm = Math.round(liveBpm || bpm)
@@ -36,7 +36,7 @@ export function ClickTent({
     <FoldShell layout="tent">
       <div
         data-fold-tent
-        className="flex h-full min-h-0 w-full flex-col"
+        className="relative flex h-full min-h-0 w-full flex-col"
         style={{
           paddingTop: 'max(0.75rem, calc(var(--fold-safe-top) + 0.5rem))',
           paddingLeft: 'max(0.75rem, var(--fold-safe-left))',
@@ -44,7 +44,7 @@ export function ClickTent({
           paddingBottom: 'max(0.75rem, var(--fold-safe-bottom))',
         }}
       >
-        <div className="flex shrink-0 items-start gap-2">
+        <div className="flex shrink-0 items-start">
           <div className="min-w-0 flex-1 px-2 text-center">
             <p
               data-fold-tent-bpm-label
@@ -67,26 +67,6 @@ export function ClickTent({
                 : `${meterLabel(bar.beats, bar.beatUnit)} · tap a number to accent`}
             </p>
           </div>
-          <button
-            type="button"
-            aria-label="Slower by 5"
-            data-fold-tent-minus
-            {...activateOnPointer(() => onBpm(bpm - 5, true))}
-            className="flex h-10 min-h-10 min-w-10 items-center justify-center gap-0.5 rounded-full border border-white/14 px-2 text-[0.78rem] font-semibold text-slate-100 touch-manipulation"
-          >
-            <Minus className="size-3.5" />
-            5
-          </button>
-          <button
-            type="button"
-            aria-label="Faster by 5"
-            data-fold-tent-plus
-            {...activateOnPointer(() => onBpm(bpm + 5, true))}
-            className="flex h-10 min-h-10 min-w-10 items-center justify-center gap-0.5 rounded-full border border-white/14 px-2 text-[0.78rem] font-semibold text-slate-100 touch-manipulation"
-          >
-            <Plus className="size-3.5" />
-            5
-          </button>
         </div>
 
         <ClickPendulum
@@ -106,6 +86,20 @@ export function ClickTent({
             playing={playing}
             playheadStore={playheadStore}
             onCycleAccent={onCycleAccent}
+          />
+        </div>
+
+        <div
+          data-fold-tent-wheel
+          className="absolute top-1/2 z-30 -translate-y-1/2"
+          style={{ right: 'max(0.35rem, var(--fold-safe-right))' }}
+        >
+          <FoldTempoColumn
+            bpm={bpm}
+            liveBpm={liveBpm}
+            onBpm={onBpm}
+            onTap={onTap}
+            className="w-[8.5rem] gap-2 pt-0 sm:gap-2 sm:pt-0"
           />
         </div>
       </div>

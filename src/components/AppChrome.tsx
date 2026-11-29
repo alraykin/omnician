@@ -29,7 +29,7 @@ function HeaderTools() {
   return (
     <div
       className="absolute top-0 z-20 flex items-center gap-0.5 wide:top-1/2 wide:-translate-y-1/2"
-      style={{ right: 'var(--cluster-clear-right, 0px)' }}
+      style={{ right: 'var(--header-tools-right, var(--cluster-clear-right, 0px))' }}
     >
       <SettingsGearLink className="flex size-11 items-center justify-center rounded-full text-slate-500/80 hover:text-slate-300">
         <Settings className="size-[1.15rem]" strokeWidth={1.75} />

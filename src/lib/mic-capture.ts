@@ -15,6 +15,7 @@ type ChromeAudioTrack = MediaTrackConstraints & {
   googAutoGainControl?: boolean
   googHighpassFilter?: boolean
   googTypingNoiseDetection?: boolean
+  voiceIsolation?: boolean | { exact?: boolean }
   latency?: number
 }
 
@@ -32,6 +33,7 @@ function rawAudio(deviceId?: string | null): ChromeAudioTrack {
     googAutoGainControl: false,
     googHighpassFilter: false,
     googTypingNoiseDetection: false,
+    voiceIsolation: false,
   }
   if (deviceId) {
     ;(constraints as MediaTrackConstraints).deviceId = { exact: deviceId }
@@ -279,7 +281,24 @@ export async function createTunerContext(): Promise<AudioContext> {
   return audio
 }
 
-/** Mono downmix + 6 Hz high-pass + 3.6 kHz low-pass. No compressor or AGC. */
+export const TUNER_INPUT_GAIN_DB = 12
+export const TUNER_INPUT_GAIN = 10 ** (TUNER_INPUT_GAIN_DB / 20)
+
+let softLimitCurve: Float32Array<ArrayBuffer> | null = null
+
+function tunerSoftLimitCurve(): Float32Array<ArrayBuffer> {
+  if (softLimitCurve) return softLimitCurve
+  const n = 1024
+  const curve = new Float32Array(new ArrayBuffer(n * 4))
+  for (let i = 0; i < n; i += 1) {
+    const x = i / (n / 2) - 1
+    curve[i] = Math.tanh(x)
+  }
+  softLimitCurve = curve
+  return curve
+}
+
+/** Mono downmix + 6 Hz high-pass + 8 kHz low-pass + ~+12 dB with tanh limit. No AGC. */
 export function connectRawInput(audio: AudioContext, source: AudioNode, dest: AudioNode): GainNode {
   const mono = audio.createGain()
   mono.channelCount = 1
@@ -293,13 +312,22 @@ export function connectRawInput(audio: AudioContext, source: AudioNode, dest: Au
 
   const lowpass = audio.createBiquadFilter()
   lowpass.type = 'lowpass'
-  lowpass.frequency.value = 3600
+  lowpass.frequency.value = 8000
   lowpass.Q.value = 0.707
+
+  const boost = audio.createGain()
+  boost.gain.value = TUNER_INPUT_GAIN
+
+  const limit = audio.createWaveShaper()
+  limit.curve = tunerSoftLimitCurve()
+  limit.oversample = '2x'
 
   source.connect(mono)
   mono.connect(highpass)
   highpass.connect(lowpass)
-  lowpass.connect(dest)
+  lowpass.connect(boost)
+  boost.connect(limit)
+  limit.connect(dest)
 
   // Safari/WebKit skip worklets that never reach destination.
   const silent = audio.createGain()

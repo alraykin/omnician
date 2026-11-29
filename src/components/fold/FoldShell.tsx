@@ -70,8 +70,8 @@ export function FoldHalf({
       : side === 'bottom'
         ? 'absolute inset-x-0 top-[calc(50%+16px)] bottom-0'
         : side === 'left'
-          ? 'absolute inset-y-0 left-0 right-[calc(50%+16px)]'
-          : 'absolute inset-y-0 left-[calc(50%+16px)] right-0'
+          ? 'absolute inset-y-0 left-0 right-[calc(100%-var(--fold-hinge-x,50%)+16px)]'
+          : 'absolute inset-y-0 left-[calc(var(--fold-hinge-x,50%)+16px)] right-0'
   return (
     <div
       data-fold-half={side}
@@ -93,7 +93,7 @@ export function FoldCrease({ axis }: { axis: 'horizontal' | 'vertical' }) {
       className={
         axis === 'horizontal'
           ? 'pointer-events-none absolute inset-x-0 top-1/2 z-20 h-8 -translate-y-1/2 bg-[#0B0F1A]'
-          : 'pointer-events-none absolute inset-y-0 left-1/2 z-20 w-8 -translate-x-1/2 bg-[#0B0F1A]'
+          : 'pointer-events-none absolute inset-y-0 left-[var(--fold-hinge-x,50%)] z-20 w-8 -translate-x-1/2 bg-[#0B0F1A]'
       }
     />
   )

@@ -1,6 +1,7 @@
 import {
   MIN_CLARITY,
   MIN_CLARITY_BASS,
+  MIN_CLARITY_MID,
   MIN_CLARITY_SUB,
   MIN_HZ,
   MAX_HZ,
@@ -63,8 +64,9 @@ function octavePair(a: number, b: number): boolean {
 
 function passes(frequency: number, clarity: number, signal: number): boolean {
   if (!Number.isFinite(frequency) || frequency < MIN_HZ || frequency > MAX_HZ) return false
-  const floor = frequency < 32 ? MIN_CLARITY_SUB : frequency < 55 ? SMOOTH.minClarityBass : SMOOTH.minClarity
-  const rmsFloor = frequency < 32 ? SMOOTH.minRms : frequency < 50 ? SMOOTH.minRms * 1.25 : SMOOTH.minRms
+  const floor =
+    frequency < 32 ? MIN_CLARITY_SUB : frequency < 55 ? SMOOTH.minClarityBass : frequency < 260 ? MIN_CLARITY_MID : SMOOTH.minClarity
+  const rmsFloor = frequency < 32 ? SMOOTH.minRms : frequency < 50 ? SMOOTH.minRms * 1.15 : SMOOTH.minRms
   return clarity >= floor && signal >= rmsFloor
 }
 
