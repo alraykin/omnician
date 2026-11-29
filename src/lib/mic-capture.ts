@@ -1,10 +1,12 @@
 import {
   adoptMicStream,
   awaitPlayAndRecordForMic,
+  ensureCaptureContextAfterSession,
   getCaptureAudioContext,
   prepareCaptureFromGesture,
   resumeCaptureAudioContext,
 } from '@/lib/audio-context'
+import { noteAudioEvent } from '@/lib/audio-log'
 import { peekNativeMicPermission, requestNativeMicPermission } from '@/native/ios-audio-session'
 
 type ChromeAudioTrack = MediaTrackConstraints & {
@@ -46,6 +48,10 @@ export type CaptureReport = {
 }
 
 export function logCapture(report: CaptureReport): void {
+  const settings = report.settings
+  noteAudioEvent(
+    `capture settings sr=${settings.sampleRate ?? '—'} ch=${settings.channelCount ?? '—'} echo=${String(settings.echoCancellation)} ns=${String(settings.noiseSuppression)} agc=${String(settings.autoGainControl)} ctxSr=${report.contextSampleRate}`,
+  )
   if (!import.meta.env.DEV) return
   console.info('[omnician tuner] capture', {
     applied: report.settings,
@@ -83,9 +89,37 @@ export async function listAudioInputs(): Promise<MediaDeviceInfo[]> {
   }
 }
 
+function describeConstraints(constraints: MediaStreamConstraints): string {
+  const audio = constraints.audio
+  if (audio === true) return 'audio:true'
+  if (!audio) return 'audio:off'
+  const echo = 'echoCancellation' in audio ? String(audio.echoCancellation) : '?'
+  const device = audio.deviceId ? 'device' : 'default'
+  return `raw echo=${echo} ${device}`
+}
+
+function describeTrack(track: MediaStreamTrack | undefined): string {
+  if (!track) return 'none'
+  const settings = track.getSettings()
+  return `state=${track.readyState} muted=${track.muted ? '1' : '0'} enabled=${track.enabled ? '1' : '0'} sr=${settings.sampleRate ?? '—'} label=${track.label || '—'}`
+}
+
+async function waitTrackUnmute(track: MediaStreamTrack, ms = 250): Promise<void> {
+  if (!track.muted) return
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      track.removeEventListener('unmute', done)
+      window.clearTimeout(timer)
+      resolve()
+    }
+    const timer = window.setTimeout(done, ms)
+    track.addEventListener('unmute', done)
+  })
+}
+
 export async function requestRawMic(
   deviceId?: string | null,
-  options?: { prompt?: boolean },
+  options?: { prompt?: boolean; simple?: boolean },
 ): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw Object.assign(new Error('NO_MIC_API'), { code: 'unavailable' })
@@ -101,37 +135,56 @@ export async function requestRawMic(
   }
   prepareCaptureFromGesture()
   await awaitPlayAndRecordForMic()
+  ensureCaptureContextAfterSession()
 
   const preferred = deviceId ?? loadInputDeviceId()
-  const attempts: MediaStreamConstraints[] = [
-    { audio: rawAudio(preferred), video: false },
-    {
-      audio: {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-        channelCount: 2,
-        ...(preferred ? { deviceId: { exact: preferred } } : {}),
-      },
-      video: false,
-    },
-    {
-      audio: {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-      video: false,
-    },
-    { audio: true, video: false },
-  ]
+  const simple = Boolean(options?.simple)
+  const attempts: MediaStreamConstraints[] = simple
+    ? [{ audio: true, video: false }]
+    : [
+        { audio: rawAudio(preferred), video: false },
+        {
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            channelCount: 2,
+            ...(preferred ? { deviceId: { exact: preferred } } : {}),
+          },
+          video: false,
+        },
+        {
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
+          video: false,
+        },
+        { audio: true, video: false },
+      ]
 
   let lastError: unknown
   for (const constraints of attempts) {
     try {
-      return adoptMicStream(await navigator.mediaDevices.getUserMedia(constraints))
+      noteAudioEvent(`gum try ${describeConstraints(constraints)}`)
+      const stream = await navigator.mediaDevices.getUserMedia(constraints)
+      const track = stream.getAudioTracks()[0]
+      if (track) {
+        track.enabled = true
+        if (track.muted) await waitTrackUnmute(track)
+      }
+      noteAudioEvent(`gum ok ${describeConstraints(constraints)} ${describeTrack(track)}`)
+      if (track && track.readyState !== 'live') {
+        stream.getTracks().forEach((item) => item.stop())
+        continue
+      }
+      return adoptMicStream(stream)
     } catch (error) {
       lastError = error
+      noteAudioEvent(
+        `gum fail ${describeConstraints(constraints)} ${error instanceof Error ? error.name : 'Error'}: ${error instanceof Error ? error.message : String(error)}`,
+      )
       if (isPermissionError(error)) throw error
     }
   }

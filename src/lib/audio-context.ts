@@ -3,7 +3,11 @@ import { isNativeApp } from '@/lib/native-origin'
 import {
   applyNativeAudioSession,
   awaitNativePlayAndRecord,
+  formatNativeSession,
   listenNativeSession,
+  nativeHardwareSampleRate,
+  nativeSessionEpoch,
+  peekNativeAudioSession,
   pullNativeAudioSession,
   resetNativeAudioSessionForTests,
   NATIVE_SESSION_WAIT_MS,
@@ -59,6 +63,8 @@ let silentHtml: HTMLAudioElement | null = null
 let silentHtmlState: SilentHtmlState = 'none'
 let holdPlaybackSuspended = false
 let keepAlive: { source: ConstantSourceNode; gain: GainNode } | null = null
+let captureAtEpoch = -1
+let playbackRebuildThisArm = false
 
 type SafariAudioSession = { type: string }
 
@@ -346,6 +352,8 @@ export function resetAudioSessionForTests(): void {
   lastSessionWrite = 'none'
   silentHtmlState = 'none'
   holdPlaybackSuspended = false
+  captureAtEpoch = -1
+  playbackRebuildThisArm = false
   resetAudioEventsForTests()
   resetNativeAudioSessionForTests()
   releasePlaybackGraph()
@@ -372,6 +380,68 @@ function createContext(): AudioContext {
   } catch {
     return new Ctor()
   }
+}
+
+/** 1-sample silent buffer so iOS unblocks Web Audio in this tap before we await setActive. */
+export function playSilentUnlock(ctx: AudioContext): void {
+  if (contextState(ctx) === 'closed') return
+  try {
+    const buffer = ctx.createBuffer(1, 1, ctx.sampleRate)
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    const gain = ctx.createGain()
+    gain.gain.value = 0
+    source.connect(gain)
+    gain.connect(ctx.destination)
+    source.start(0)
+  } catch (error) {
+    noteAudioError(error, 'silent-unlock')
+  }
+}
+
+function hardwareMismatch(ctx: AudioContext): boolean {
+  const hw = nativeHardwareSampleRate()
+  if (!hw) return false
+  return Math.abs(ctx.sampleRate - hw) > 1
+}
+
+function playbackIsStale(ctx: AudioContext): boolean {
+  const state = contextState(ctx)
+  if (state === 'interrupted' || state === 'closed') return true
+  return hardwareMismatch(ctx)
+}
+
+function retirePlayback(reason: string): void {
+  const ctx = playback
+  playback = null
+  releasePlaybackGraph()
+  for (const listener of playbackRetireListeners) {
+    try {
+      listener()
+    } catch {
+      /* listener must not throw */
+    }
+  }
+  if (ctx && contextState(ctx) !== 'closed') {
+    try {
+      void ctx.close()
+    } catch {
+      /* already closed */
+    }
+  }
+  noteAudioEvent(`ctx retire ${reason}`)
+}
+
+function recreatePlaybackOnce(reason: string): AudioContext {
+  if (playbackRebuildThisArm && playback && contextState(playback) !== 'closed') {
+    return playback
+  }
+  playbackRebuildThisArm = true
+  if (playback) retirePlayback(reason)
+  lastRecovery = reason
+  recoveries += 1
+  noteAudioEvent(`ctx recreate ${reason}`)
+  return getPlaybackAudioContext()
 }
 
 export function stopMediaTracks(stream: MediaStream | null | undefined): void {
@@ -467,6 +537,7 @@ export function disposeCaptureIfIdle(): void {
 export function closeCaptureContext(): void {
   const ctx = capture
   capture = null
+  captureAtEpoch = -1
   if (!ctx || contextState(ctx) === 'closed') return
   lastRecovery = 'capture-closed'
   try {
@@ -533,17 +604,48 @@ export function prepareCaptureFromGesture(): void {
  */
 export async function awaitPlayAndRecordForMic(): Promise<void> {
   await awaitNativePlayAndRecord()
-  if (capture && contextState(capture) !== 'closed') {
-    await resumeCtx(capture)
+  const ctx = ensureCaptureContextAfterSession()
+  if (contextNeedsResume(ctx) || ctx.state !== 'running') {
+    await resumeCtx(ctx)
   }
+}
+
+function mintCaptureContext(): AudioContext {
+  capture = createContext()
+  captureAtEpoch = nativeSessionEpoch()
+  wireLifecycle()
+  noteAudioEvent(`capture new sr=${capture.sampleRate} state=${capture.state} epoch=${captureAtEpoch}`)
+  return capture
+}
+
+/** Dedicated mic graph, created after playAndRecord is active when the session just changed. */
+export function ensureCaptureContextAfterSession(): AudioContext {
+  const existing = capture && contextState(capture) !== 'closed' ? capture : null
+  const epoch = nativeSessionEpoch()
+  const stale =
+    !existing ||
+    contextState(existing) === 'interrupted' ||
+    hardwareMismatch(existing) ||
+    captureAtEpoch < epoch
+  if (!stale && existing) return existing
+  if (existing) {
+    try {
+      if (contextState(existing) !== 'closed') void existing.close()
+    } catch {
+      /* already closed */
+    }
+    capture = null
+    noteAudioEvent(
+      `capture stale state=${contextState(existing)} sr=${existing.sampleRate} born=${captureAtEpoch} now=${epoch}`,
+    )
+  }
+  return mintCaptureContext()
 }
 
 export function getCaptureAudioContext(): AudioContext {
   if (capture && contextState(capture) !== 'closed') return capture
   claimPlayAndRecordSessionFromGesture()
-  capture = createContext()
-  wireLifecycle()
-  return capture
+  return mintCaptureContext()
 }
 
 export function getPlaybackAudioContext(): AudioContext {
@@ -552,6 +654,7 @@ export function getPlaybackAudioContext(): AudioContext {
   playback = createContext()
   wirePlayback(playback)
   wireLifecycle()
+  noteAudioEvent(`playback new sr=${playback.sampleRate} state=${playback.state}`)
   return playback
 }
 
@@ -565,7 +668,7 @@ function wirePlayback(ctx: AudioContext): void {
     if (ctx !== playback) return
     const state = contextState(ctx)
     const stack = truncateStack(new Error(`statechange ${state}`).stack)
-    noteAudioEvent(`ctx ${state}`)
+    noteAudioEvent(`ctx ${state} sr=${ctx.sampleRate} t=${ctx.currentTime.toFixed(4)}`)
     if (typeof console !== 'undefined') {
       console.warn(`[omnician] playback ${state}`, stack)
     }
@@ -676,17 +779,10 @@ export function beginCaptureFromGesture(): AudioContext {
 function rebuildPlaybackIfInterrupted(): void {
   const ctx = playback
   if (!ctx) return
-  if (!playbackContextShouldRebuild(contextState(ctx))) return
-  playback = null
-  releasePlaybackGraph()
-  try {
-    if (contextState(ctx) !== 'closed') void ctx.close()
-  } catch {
-    /* already closed */
-  }
-  lastRecovery = 'interrupted-rebuild'
-  recoveries += 1
-  noteAudioEvent('ctx rebuild after interrupt')
+  if (!playbackIsStale(ctx) && !playbackContextShouldRebuild(contextState(ctx))) return
+  recreatePlaybackOnce(
+    hardwareMismatch(ctx) ? `sr-mismatch ${ctx.sampleRate}` : `rebuild-${contextState(ctx)}`,
+  )
 }
 
 /**
@@ -695,6 +791,7 @@ function rebuildPlaybackIfInterrupted(): void {
  * Session is claimed before create/resume — never after clicks are running.
  */
 export function preparePlaybackFromGesture(): AudioContext {
+  playbackRebuildThisArm = false
   endLiveMicSessions()
   // Tracks + Listen/Tuner graphs. Closing capture on this tap still interrupts
   // iOS ~0.5s later — Listen finishMic closes it earlier, while Play is idle.
@@ -702,8 +799,15 @@ export function preparePlaybackFromGesture(): AudioContext {
     lastRecovery = 'after-mic-resume'
     recoveries += 1
     captureUsedSincePlayback = false
+    noteAudioEvent('play after-mic')
   }
   return unlockPlaybackFromGesture()
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
 }
 
 /**
@@ -711,29 +815,48 @@ export function preparePlaybackFromGesture(): AudioContext {
  * so the first Click/Drums Play actually schedules into a running graph.
  */
 export async function waitUntilPlaybackRunning(ctx?: AudioContext | BaseAudioContext | null): Promise<boolean> {
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now()
   await waitNativeAudioSession()
   rebuildPlaybackIfInterrupted()
   let play =
     ctx && contextState(ctx as AudioContext) !== 'closed' ? (ctx as AudioContext) : playback
   if (!play || contextState(play) === 'closed') {
     play = getPlaybackAudioContext()
-    resumeFromGesture(play)
   }
+  if (playbackIsStale(play)) {
+    play = recreatePlaybackOnce(`wait-${contextState(play)}`)
+  }
+  resumeFromGesture(play)
+  playSilentUnlock(play)
+  noteAudioEvent(
+    `play wait start state=${contextState(play)} sr=${play.sampleRate} t=${play.currentTime.toFixed(4)} av=${formatNativeSession(peekNativeAudioSession())}`,
+  )
+  const deadline = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + NATIVE_SESSION_WAIT_MS
+  while ((typeof performance !== 'undefined' ? performance.now() : Date.now()) < deadline) {
+    if (contextState(play) === 'interrupted') {
+      resumeFromGesture(play)
+      playSilentUnlock(play)
+      if (playbackIsStale(play)) play = recreatePlaybackOnce('wait-interrupted')
+    }
+    if (contextState(play) === 'running') break
+    await resumeCtx(play)
+    if (contextState(play) === 'running') break
+    await sleep(40)
+    if (playback && play !== playback) play = playback
+  }
+  const elapsed = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
   if (contextState(play) === 'running') {
     holdPlaybackGraph()
+    noteAudioEvent(`play ready ${elapsed}ms t=${play.currentTime.toFixed(4)} sr=${play.sampleRate}`)
     return true
   }
-  const ok = await Promise.race([
-    resumeCtx(play),
-    new Promise<boolean>((resolve) => {
-      setTimeout(() => resolve(contextState(play) === 'running'), NATIVE_SESSION_WAIT_MS)
-    }),
-  ])
-  if (ok || contextState(play) === 'running') {
-    holdPlaybackGraph()
-    return true
+  if (playbackIsStale(play) || contextNeedsResume(play)) {
+    play = recreatePlaybackOnce(`timeout-${contextState(play)}`)
+    resumeFromGesture(play)
+    playSilentUnlock(play)
+    await resumeCtx(play)
   }
-  noteAudioEvent(`ctx still ${contextState(play)} after resume`)
+  noteAudioEvent(`play still ${contextState(play)} after ${elapsed}ms t=${play.currentTime.toFixed(4)}`)
   holdPlaybackGraph()
   return contextState(play) !== 'closed'
 }
@@ -745,6 +868,7 @@ export function unlockPlaybackFromGesture(): AudioContext {
   rebuildPlaybackIfInterrupted()
   const ctx = getPlaybackAudioContext()
   resumeFromGesture(ctx)
+  playSilentUnlock(ctx)
   holdPlaybackGraph()
   return ctx
 }
@@ -849,7 +973,6 @@ function exposeAudioDebug(): void {
 }
 
 function resumeAfterNativeInterruption(event: string): void {
-  noteAudioEvent(`av ${event}`)
   if (event !== 'interrupt-ended' && event !== 'interrupt-resume') return
   if (capture && contextNeedsResume(capture)) {
     noteAudioEvent('capture resume after interrupt')

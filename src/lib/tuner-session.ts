@@ -2,12 +2,14 @@ import {
   adoptMicStream,
   beginCaptureFromGesture,
   contextNeedsResume,
+  ensureCaptureContextAfterSession,
   getCaptureAudioContext,
   leaveCaptureForPlayback,
   markCaptureUsed,
   onHiddenReleaseCapture,
   releaseMicStream,
 } from '@/lib/audio-context'
+import { noteAudioEvent } from '@/lib/audio-log'
 import {
   bindTunerLifecycle,
   isTunerWanted,
@@ -70,6 +72,8 @@ export type TunerDebugInfo = {
   note: string
   cents: number | null
   engine: 'worklet' | 'analyser' | 'none'
+  muted: boolean
+  trackState: string
 }
 
 export type TunerPermission = NativeMicPermission | 'unknown'
@@ -95,7 +99,10 @@ type StartOptions = {
   force?: boolean
   generation?: number
   streamPromise?: Promise<MediaStream>
+  simple?: boolean
 }
+
+export const SILENT_RMS_MS = 1500
 
 const listeners = new Set<(snapshot: TunerSnapshot) => void>()
 
@@ -110,6 +117,8 @@ const emptyDebug = (): TunerDebugInfo => ({
   note: '—',
   cents: null,
   engine: 'none',
+  muted: false,
+  trackState: 'none',
 })
 
 let snapshot: TunerSnapshot = {
@@ -144,6 +153,7 @@ let lastPublish = 0
 let lastTick = 0
 let emptySince = 0
 let emptyRetries = 0
+let lastRmsLog = 0
 
 function pitchWorkletUrl(): string {
   const base = import.meta.env.BASE_URL.endsWith('/')
@@ -158,6 +168,7 @@ function emit(partial: Partial<TunerSnapshot>): void {
 }
 
 function currentDebug(partial: Partial<TunerDebugInfo> = {}): TunerDebugInfo {
+  const track = stream?.getAudioTracks()[0]
   return {
     ...snapshot.debug,
     sampleRate: audio?.sampleRate ?? snapshot.debug.sampleRate,
@@ -165,6 +176,8 @@ function currentDebug(partial: Partial<TunerDebugInfo> = {}): TunerDebugInfo {
     channelCount: lastChannelCount,
     deviceLabel: lastDeviceLabel,
     engine,
+    muted: Boolean(track?.muted),
+    trackState: track?.readyState ?? (stream ? 'unknown' : 'none'),
     ...partial,
   }
 }
@@ -241,6 +254,13 @@ function applyNotch(node: BiquadFilterNode | null, hz: number | null): void {
 
 function applyEstimate(hz: number, clarity: number, signal: number, now: number): void {
   maybeRestartSilentNativeMic(signal, now)
+  if (!lastRmsLog || now - lastRmsLog >= 500) {
+    lastRmsLog = now
+    const track = stream?.getAudioTracks()[0]
+    noteAudioEvent(
+      `tuner rms=${signal.toFixed(5)} hz=${hz.toFixed(2)} clr=${clarity.toFixed(3)} ctx=${audio?.state ?? 'none'} sr=${audio?.sampleRate ?? '—'} track=${track?.readyState ?? 'none'} muted=${track?.muted ? '1' : '0'}`,
+    )
+  }
   const heard = isReferenceToneLeak(hz, rejectHz, signal) ? 0 : hz
   const prev = lastTick || now
   lastTick = now
@@ -288,6 +308,7 @@ function teardown(nextStatus: TunerStatus | null): void {
   lastPublish = 0
   lastTick = 0
   emptySince = 0
+  lastRmsLog = 0
   smooth = createSmoothState()
   engine = 'none'
   lastDeviceLabel = stream ? lastDeviceLabel : '—'
@@ -341,7 +362,7 @@ async function resumeContext(): Promise<boolean> {
     return false
   }
   try {
-    if (audio.state !== 'running') await audio.resume()
+    if (contextNeedsResume(audio) || audio.state !== 'running') await audio.resume()
   } catch {
     emit({ needsGesture: true })
     return false
@@ -399,10 +420,14 @@ function maybeRestartSilentNativeMic(signal: number, now: number): void {
   }
   if (!tracksAreLive()) return
   if (!emptySince) emptySince = now
-  if (now - emptySince < 450 || emptyRetries >= 1) return
+  if (now - emptySince < SILENT_RMS_MS || emptyRetries >= 1) return
   emptyRetries += 1
   emptySince = 0
-  void startTuner({ force: true, fromGesture: lastStartHadGesture })
+  const track = stream?.getAudioTracks()[0]
+  noteAudioEvent(
+    `tuner silent-retry rms=${signal.toFixed(5)} muted=${track?.muted ? '1' : '0'} state=${track?.readyState ?? 'none'} ctx=${audio?.state ?? 'none'}`,
+  )
+  void startTuner({ force: true, fromGesture: lastStartHadGesture, simple: true })
 }
 
 export function getTunerSnapshot(): TunerSnapshot {
@@ -535,7 +560,8 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
     markCaptureUsed()
     let nextStream: MediaStream
     try {
-      nextStream = await (options.streamPromise ?? requestRawMic(preferredDeviceId, { prompt: fromGesture }))
+      nextStream = await (options.streamPromise ??
+        requestRawMic(preferredDeviceId, { prompt: fromGesture, simple: options.simple }))
     } catch (error) {
       lastError = `${error instanceof Error ? error.name : 'Error'}: ${error instanceof Error ? error.message : String(error)}`
       if (audio === ctx) audio = null
@@ -564,12 +590,20 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
     }
 
     stream = adoptMicStream(nextStream)
-    // Session category changes interrupt WKWebView AudioContext. Resume the
-    // capture graph on this (now playAndRecord) session before connecting.
-    ctx = getCaptureAudioContext()
+    const micTrack = nextStream.getAudioTracks()[0]
+    if (micTrack) {
+      micTrack.enabled = true
+      micTrack.addEventListener('mute', () => noteAudioEvent('tuner track mute'))
+      micTrack.addEventListener('unmute', () => noteAudioEvent('tuner track unmute'))
+    }
+    // Dedicated mic context after playAndRecord is active. Session category
+    // changes interrupt WKWebView; recreate if this graph is stale.
+    ctx = ensureCaptureContextAfterSession()
     audio = ctx
     try {
-      if (contextNeedsResume(ctx) || ctx.state !== 'running') await ctx.resume()
+      if (contextNeedsResume(ctx) || ctx.state !== 'running') {
+        await ctx.resume()
+      }
     } catch {
       try {
         await ctx.resume()
@@ -696,7 +730,10 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
     }
 
     if (finishIfTunerHidden(session)) return
-    const needsGesture = ctx.state === 'suspended'
+    const needsGesture = contextNeedsResume(ctx)
+    noteAudioEvent(
+      `tuner listening ctx=${ctx.state} sr=${ctx.sampleRate} engine=${engine} ${currentDebug().trackState} muted=${currentDebug().muted ? '1' : '0'}`,
+    )
     emit({
       status: 'listening',
       needsGesture,

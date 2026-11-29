@@ -15,6 +15,8 @@ export function TunerDebugOverlay({ debug }: { debug: TunerDebugInfo }) {
       debug.cents == null ? '—' : `${debug.cents >= 0 ? '+' : ''}${debug.cents.toFixed(1)}`,
     ],
     ['engine', debug.engine],
+    ['track', debug.trackState],
+    ['muted', debug.muted ? 'yes' : 'no'],
   ]
 
   return (

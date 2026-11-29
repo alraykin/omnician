@@ -4,6 +4,7 @@ import { DEFAULT_INTENSITY_STYLE, DEFAULT_KIT_INTENSITY, type HitRole, type KitI
 import { realizeDrumBar } from '@/lib/kit-intensity-play'
 import { DEFAULT_KIT_MIX, type KitMix } from '@/lib/kit-mix'
 import { noteTransportStop, onCaptureStarting } from '@/lib/audio-context'
+import { noteAudioEvent } from '@/lib/audio-log'
 import { claimListenPreview } from '@/lib/listen-preview'
 import {
   CLICK_SCHEDULE_AHEAD_SEC,
@@ -421,6 +422,9 @@ export function useRhythmEngine({
       freezeResumeRef.current = false
       clockWatchRef.current = createClockWatch(kit.ctx.currentTime, performance.now())
       nextTimeRef.current = kit.ctx.currentTime + START_LEAD_SEC
+      noteAudioEvent(
+        `play schedule t=${kit.ctx.currentTime.toFixed(4)} start=${nextTimeRef.current.toFixed(4)} state=${'state' in kit.ctx ? String(kit.ctx.state) : 'offline'} sr=${kit.ctx.sampleRate} bpm=${playbackBpmRef.current} mode=${liveModeRef.current}`,
+      )
 
       const sb = speedBuilderRef.current
       const looping = loopBarRef.current != null || recordCycleRef.current
@@ -791,6 +795,11 @@ export function useRhythmEngine({
         if (!playingRef.current) return
         const audioTime = kit.ctx.currentTime
         const observed = watchClock(clockWatchRef.current, audioTime, performance.now())
+        if (clockWatchRef.current.ticks <= 3 || clockWatchRef.current.ticks % 20 === 0) {
+          noteAudioEvent(
+            `sched tick=${clockWatchRef.current.ticks} t=${audioTime.toFixed(4)} virt=${observed.virtualNow.toFixed(4)} frozen=${observed.frozen ? '1' : '0'} next=${nextTimeRef.current.toFixed(4)}`,
+          )
+        }
         if (observed.frozen && !freezeResumeRef.current) {
           freezeResumeRef.current = true
           const live = kit.ctx as AudioContext

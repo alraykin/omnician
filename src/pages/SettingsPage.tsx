@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 
@@ -6,6 +6,7 @@ import { SettingsChrome, SettingRow, SettingSwitch, settingsBackFrom } from '@/c
 import { MidiMapEditor } from '@/components/rhythm/MidiMapSheet'
 import { InputPicker } from '@/components/tuner/InputPicker'
 import { APP_COPYRIGHT, APP_NAME, APP_VERSION } from '@/lib/app-info'
+import { openAudioLog } from '@/lib/audio-log-ui'
 import { layoutModeLabel, loadTunerPrefs, patchTunerPrefs, type TunerLayoutMode } from '@/lib/custom-presets'
 import { loadMidiMap, saveMidiMap, type MidiNoteMap } from '@/lib/midi-map'
 import { ClickSoundPicker } from '@/components/rhythm/ClickSoundPicker'
@@ -202,6 +203,33 @@ function AudioSettings() {
   )
 }
 
+function AboutStamp() {
+  const taps = useRef(0)
+  const timer = useRef(0)
+  return (
+    <p
+      className="pt-3 text-center text-xs text-slate-500"
+      data-settings-about-stamp
+      onPointerDown={() => {
+        taps.current += 1
+        window.clearTimeout(timer.current)
+        if (taps.current >= 5) {
+          taps.current = 0
+          openAudioLog()
+          return
+        }
+        timer.current = window.setTimeout(() => {
+          taps.current = 0
+        }, 900)
+      }}
+    >
+      {APP_NAME} {APP_VERSION}
+      <br />
+      {APP_COPYRIGHT}
+    </p>
+  )
+}
+
 function AboutSettings() {
   const location = useLocation()
   const from = settingsBackFrom((location.state as { from?: string } | null)?.from)
@@ -219,11 +247,7 @@ function AboutSettings() {
       <Link className="block rounded-2xl border border-white/10 bg-[#141A28]/80 px-4 py-3 text-sm font-semibold text-white" to="/support" state={{ from }}>
         Support / Contact
       </Link>
-      <p className="pt-3 text-center text-xs text-slate-500">
-        {APP_NAME} {APP_VERSION}
-        <br />
-        {APP_COPYRIGHT}
-      </p>
+      <AboutStamp />
     </div>
   )
 }

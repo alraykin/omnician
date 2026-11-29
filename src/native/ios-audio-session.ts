@@ -1,5 +1,12 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 
+import { noteAudioEvent } from '@/lib/audio-log'
+
+function formatBridgeError(error: unknown): string {
+  if (error instanceof Error) return `${error.name}: ${error.message}`
+  return String(error)
+}
+
 export type NativeDecodedSample = {
   sampleRate: number
   numberOfChannels: number
@@ -9,9 +16,15 @@ export type NativeDecodedSample = {
 
 export type NativeSessionSnapshot = {
   category: string
+  mode?: string
   options: string
+  sampleRate?: number
+  ioBufferDuration?: number
+  inputs?: string
+  outputs?: string
   otherAudioPlaying: boolean
   nowPlaying?: boolean
+  error?: string
 }
 
 export type NativeMicPermission = 'granted' | 'denied' | 'undetermined'
@@ -29,6 +42,7 @@ type NativeAudioPlugin = {
   openAppSettings?: () => Promise<{ ok?: boolean }>
   setNowPlaying?: (options: { title: string; subtitle: string; playing: boolean; artworkUrl?: string }) => Promise<unknown>
   clearNowPlaying?: () => Promise<unknown>
+  shareText?: (options: { text: string; title?: string }) => Promise<{ ok?: boolean }>
   decodeSample?: (options: { base64: string; ext?: string }) => Promise<NativeDecodedSample>
   addListener?: (
     event: string,
@@ -43,8 +57,37 @@ let lastAskedCategory: 'playback' | 'playAndRecord' | null = null
 let sessionListenerWired = false
 const sessionListeners = new Set<(event: string) => void>()
 let applySeq = 0
+let sessionEpoch = 0
 let applyChain: Promise<void> = Promise.resolve()
 let testPlugin: NativeAudioPlugin | null | undefined
+
+export function nativeSessionEpoch(): number {
+  return sessionEpoch
+}
+
+export function nativeHardwareSampleRate(): number | null {
+  const rate = lastNativeSession?.sampleRate
+  return typeof rate === 'number' && rate >= 8000 ? rate : null
+}
+
+export function formatNativeSession(snap: NativeSessionSnapshot | null): string {
+  if (!snap) return 'av=none'
+  const bits = [
+    `cat=${snap.category}`,
+    snap.mode ? `mode=${snap.mode}` : null,
+    snap.sampleRate ? `sr=${Math.round(snap.sampleRate)}` : null,
+    snap.inputs ? `in=${snap.inputs}` : null,
+    snap.outputs ? `out=${snap.outputs}` : null,
+    snap.error ? `err=${snap.error}` : null,
+  ]
+  return bits.filter(Boolean).join(' ')
+}
+
+function rememberSession(row: unknown): NativeSessionSnapshot | null {
+  if (!row || typeof row !== 'object' || !('category' in row)) return lastNativeSession
+  lastNativeSession = row as NativeSessionSnapshot
+  return lastNativeSession
+}
 
 function nativePlugin(): NativeAudioPlugin | null {
   if (testPlugin !== undefined) return testPlugin
@@ -84,7 +127,11 @@ export async function requestNativeMicPermission(): Promise<NativeMicPermission>
   if (micPermissionInFlight) return micPermissionInFlight
   micPermissionInFlight = plugin
     .requestMicPermission()
-    .then((row) => parseMicPermission(row))
+    .then((row) => {
+      const status = parseMicPermission(row)
+      noteAudioEvent(`mic permission ${status}`)
+      return status
+    })
     .catch(() => 'undetermined' as const)
     .finally(() => {
       micPermissionInFlight = null
@@ -137,10 +184,7 @@ async function pullNativeSessionSnapshot(): Promise<void> {
   const plugin = nativePlugin()
   if (!plugin?.getSession) return
   try {
-    const row = await plugin.getSession()
-    if (row && typeof row === 'object' && 'category' in row) {
-      lastNativeSession = row as NativeSessionSnapshot
-    }
+    rememberSession(await plugin.getSession())
   } catch {
     /* overlay / tests */
   }
@@ -198,16 +242,19 @@ export function applyNativeAudioSession(kind: 'playback' | 'play-and-record'): b
   }
   lastAskedCategory = category
   const seq = ++applySeq
+  sessionEpoch += 1
+  const epoch = sessionEpoch
   applyChain = applyChain.catch(() => undefined).then(async () => {
     if (seq !== applySeq || lastAskedCategory !== category) return
     try {
       const row = await plugin.setSession!({ category })
       if (seq !== applySeq) return
-      if (row && typeof row === 'object' && 'category' in row) {
-        lastNativeSession = row as NativeSessionSnapshot
-      }
-    } catch {
-      /* Native session is best-effort; Safari audioSession still applies. */
+      const snap = rememberSession(row)
+      noteAudioEvent(`av setSession ${category} ${formatNativeSession(snap)} epoch=${epoch}`)
+    } catch (error) {
+      const message = formatBridgeError(error)
+      if (lastNativeSession) lastNativeSession = { ...lastNativeSession, error: message }
+      noteAudioEvent(`av setSession ${category} error ${message}`)
     }
   })
   return true
@@ -223,15 +270,27 @@ export function resetNativeAudioSessionForTests(): void {
   sessionListenerWired = false
   sessionListeners.clear()
   applySeq = 0
+  sessionEpoch = 0
   applyChain = Promise.resolve()
   testPlugin = undefined
+}
+
+export async function shareNativeText(text: string, title = 'Omnician audio log'): Promise<boolean> {
+  const plugin = nativePlugin()
+  if (!plugin?.shareText) return false
+  try {
+    const row = await plugin.shareText({ text, title })
+    return row?.ok !== false
+  } catch {
+    return false
+  }
 }
 
 export function pullNativeAudioSession(): void {
   const plugin = nativePlugin()
   if (!plugin?.getSession) return
   void plugin.getSession().then((row) => {
-    if (row && typeof row === 'object') lastNativeSession = row
+    rememberSession(row)
   }).catch(() => {
     /* overlay only */
   })
@@ -275,13 +334,19 @@ function wireNativeSessionListener(): void {
     plugin.addListener('session', (data) => {
       const event = typeof data?.event === 'string' ? data.event : ''
       if (!event) return
-      if (event.startsWith('keepCategory-') || event.startsWith('setCategory-')) {
+      if (event.startsWith('keepCategory-') || event.startsWith('setCategory-') || event.startsWith('setActive-')) {
         const cat = event.slice(event.indexOf('-') + 1)
         if (cat === 'playback' || cat === 'playAndRecord') {
           lastAskedCategory = cat
           if (lastNativeSession) lastNativeSession = { ...lastNativeSession, category: cat }
         }
       }
+      noteAudioEvent(`av ${event} ${formatNativeSession(lastNativeSession)}`)
+      void pullNativeSessionSnapshot().then(() => {
+        if (event === 'route-change' || event.startsWith('interrupt')) {
+          noteAudioEvent(`av ${event} snap ${formatNativeSession(lastNativeSession)}`)
+        }
+      })
       for (const listener of sessionListeners) listener(event)
     }),
   ).catch(() => {

@@ -2,6 +2,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { Drum, House, Metronome, Settings, type LucideIcon } from 'lucide-react'
 
 import { leaveForTab, TAB_IDS, type TabId } from '@/components/AppTabBar'
+import { SettingsGearLink } from '@/components/SettingsGearLink'
 import { TunerLink } from '@/components/TunerLink'
 import { primeRhythmKit } from '@/lib/rhythm-audio'
 import { CLICK_PATH, DRUMS_PATH, TUNER_PATH } from '@/lib/tool-routes'
@@ -68,7 +69,6 @@ function tabClass(active: boolean) {
 export function DuoRail() {
   const location = useLocation()
   const current = activeTab(location.pathname)
-  const from = `${location.pathname}${location.search}`
   const q = location.search
 
   return (
@@ -120,15 +120,9 @@ export function DuoRail() {
           )
         })}
       </nav>
-      <Link
-        to={`/settings${q}`}
-        state={{ from }}
-        aria-label="Settings"
-        data-settings-gear
-        className="mb-0.5 flex size-[2.85rem] shrink-0 items-center justify-center rounded-[0.85rem] text-slate-400 ring-1 ring-inset ring-white/10 hover:bg-white/10 hover:text-white"
-      >
+      <SettingsGearLink className="mb-0.5 flex size-[2.85rem] shrink-0 items-center justify-center rounded-[0.85rem] text-slate-400 ring-1 ring-inset ring-white/10 hover:bg-white/10 hover:text-white">
         <Settings className="size-[1.05rem]" strokeWidth={1.85} />
-      </Link>
+      </SettingsGearLink>
       <span className="sr-only">{RAIL.find((tab) => tab.id === current)?.label ?? 'Omnician'}</span>
     </aside>
   )

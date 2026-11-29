@@ -41,22 +41,23 @@ export function playListenTempoPreview(bpm: number, onEnded?: () => void): void 
       onEnded?.()
       return
     }
-    await kit.unlock()
+    const live = getOrCreateRhythmKit() ?? kit
+    await live.unlock()
     if (generation !== previewGeneration) {
       onEnded?.()
       return
     }
-    kit.stopAll()
+    live.stopAll()
     const beat = 60 / Math.max(30, Math.min(300, bpm))
     const beats = Math.min(8, Math.max(4, Math.floor(4 / beat)))
-    const start = kit.ctx.currentTime + 0.03
+    const start = live.ctx.currentTime + 0.03
     for (let i = 0; i < beats; i += 1) {
-      kit.click(start + i * beat, i % 4 === 0 ? 2 : 0, 'wood', true)
+      live.click(start + i * beat, i % 4 === 0 ? 2 : 0, 'wood', true)
     }
     previewTimer = window.setTimeout(() => {
       previewTimer = 0
       if (generation !== previewGeneration) return
-      kit.stopAll()
+      live.stopAll()
       onEnded?.()
     }, beats * beat * 1000 + 60)
   })

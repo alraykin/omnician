@@ -24,6 +24,7 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "openAppSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setNowPlaying", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearNowPlaying", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "decodeSample", returnType: CAPPluginReturnPromise)
     ]
 
@@ -147,6 +148,24 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["ok": true])
     }
 
+    @objc func shareText(_ call: CAPPluginCall) {
+        let text = call.getString("text") ?? ""
+        let title = call.getString("title") ?? "Omnician audio log"
+        let work = {
+            let vc = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+            if let pop = vc.popoverPresentationController {
+                let view = self.bridge?.viewController?.view
+                pop.sourceView = view
+                pop.sourceRect = view?.bounds ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+                pop.permittedArrowDirections = []
+            }
+            self.bridge?.viewController?.present(vc, animated: true) {
+                call.resolve(["ok": true])
+            }
+        }
+        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+    }
+
     @objc func decodeSample(_ call: CAPPluginCall) {
         guard let base64 = call.getString("base64"), !base64.isEmpty else {
             call.reject("missing base64")
@@ -185,16 +204,33 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         if needsCategory {
             // Deactivate first so we fully leave measurement mode / the other
             // category before WKWebView schedules clicks.
-            try? session.setActive(false)
-            if panr {
-                try session.setCategory(.playAndRecord, mode: .default, options: options)
-            } else {
-                try session.setCategory(.playback, mode: .default, options: [])
+            do {
+                try session.setActive(false)
+            } catch {
+                emitSession("setActive-false-error")
+                NSLog("OmnicianAudio: setActive(false) %@", error.localizedDescription)
             }
-            emitSession("setCategory-\(shortCategory(category))")
+            do {
+                if panr {
+                    try session.setCategory(.playAndRecord, mode: .default, options: options)
+                } else {
+                    try session.setCategory(.playback, mode: .default, options: [])
+                }
+                emitSession("setCategory-\(shortCategory(category))")
+            } catch {
+                emitSession("setCategory-error")
+                NSLog("OmnicianAudio: setCategory %@", error.localizedDescription)
+                throw error
+            }
         }
-        try session.setActive(true)
-        emitSession("setActive-\(shortCategory(session.category))")
+        do {
+            try session.setActive(true)
+            emitSession("setActive-\(shortCategory(session.category))")
+        } catch {
+            emitSession("setActive-error")
+            NSLog("OmnicianAudio: setActive(true) %@", error.localizedDescription)
+            throw error
+        }
     }
 
     static func publishNowPlaying(title: String, subtitle: String, playing: Bool) {
@@ -238,12 +274,33 @@ public class OmnicianAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
     static func sessionSnapshot() -> [String: Any] {
         let session = AVAudioSession.sharedInstance()
+        let route = session.currentRoute
+        let inputs = route.inputs.map { $0.portName }.joined(separator: ",")
+        let outputs = route.outputs.map { $0.portName }.joined(separator: ",")
         return [
             "category": shortCategory(session.category),
+            "mode": shortMode(session.mode),
             "options": optionNames(session.categoryOptions),
+            "sampleRate": session.sampleRate,
+            "ioBufferDuration": session.ioBufferDuration,
+            "inputs": inputs,
+            "outputs": outputs,
             "otherAudioPlaying": session.isOtherAudioPlaying,
             "nowPlaying": nowPlayingActive,
         ]
+    }
+
+    private static func shortMode(_ mode: AVAudioSession.Mode) -> String {
+        switch mode {
+        case .default: return "default"
+        case .measurement: return "measurement"
+        case .voiceChat: return "voiceChat"
+        case .gameChat: return "gameChat"
+        case .videoRecording: return "videoRecording"
+        case .videoChat: return "videoChat"
+        case .spokenAudio: return "spokenAudio"
+        default: return mode.rawValue
+        }
     }
 
     private static func shortCategory(_ category: AVAudioSession.Category) -> String {

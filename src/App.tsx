@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useSearchParams } 
 import { AudioDebugOverlay } from '@/components/AudioDebugOverlay'
 import { DuoStatusStrip } from '@/components/DuoStatusStrip'
 import { FoldSync } from '@/components/fold/FoldSync'
+import { AudioLogOverlay } from '@/components/AudioLogOverlay'
 import { PostureDebugOverlay } from '@/components/PostureDebugOverlay'
 import { PhonePortraitGuard } from '@/components/PhonePortraitGuard'
 import { ComingSoonPage } from '@/pages/ComingSoonPage'
@@ -44,6 +45,7 @@ export default function App() {
       />
       <FoldSync />
       <PostureDebugOverlay />
+      <AudioLogOverlay />
       <DuoStatusStrip />
       <PhonePortraitGuard />
       <ToolKeepAlive />

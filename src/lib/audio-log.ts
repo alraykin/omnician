@@ -1,4 +1,6 @@
-const MAX_EVENTS = 10
+const MAX_EVENTS = 80
+
+const listeners = new Set<() => void>()
 
 let events: string[] = []
 
@@ -8,10 +10,15 @@ function stamp(): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`
 }
 
-/** Last 10 AudioContext / AVAudioSession events for the 5-tap overlay. */
+function notify(): void {
+  for (const listener of listeners) listener()
+}
+
+/** Ring buffer of AVAudioSession / AudioContext / mic / Play events for the hidden Audio log. */
 export function noteAudioEvent(msg: string): void {
   events.push(`${stamp()} ${msg}`)
   if (events.length > MAX_EVENTS) events = events.slice(-MAX_EVENTS)
+  notify()
 }
 
 export function audioEventLog(): string[] {
@@ -22,6 +29,17 @@ export function audioEventLine(): string {
   return events.length ? events.join(' · ') : '—'
 }
 
+export function subscribeAudioLog(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
 export function resetAudioEventsForTests(): void {
   events = []
+}
+
+export function audioLogCapacity(): number {
+  return MAX_EVENTS
 }

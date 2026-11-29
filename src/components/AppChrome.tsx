@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
-import { Link, useLocation } from 'react-router-dom'
 import { Settings } from 'lucide-react'
 
 import { AppTabBar } from '@/components/AppTabBar'
+import { SettingsGearLink } from '@/components/SettingsGearLink'
 import { DuoRail } from '@/components/DuoRail'
 import { HomeWordmarkLink } from '@/components/HomeWordmarkLink'
 import { useCoverPortraitRail } from '@/hooks/useDuoLayout'
@@ -26,22 +26,14 @@ const SHELL = {
 }
 
 function HeaderTools() {
-  const location = useLocation()
-  const from = `${location.pathname}${location.search}`
   return (
     <div
       className="absolute top-0 z-20 flex items-center gap-0.5 wide:top-1/2 wide:-translate-y-1/2"
       style={{ right: 'var(--cluster-clear-right, 0px)' }}
     >
-      <Link
-        to="/settings"
-        state={{ from }}
-        aria-label="Settings"
-        data-settings-gear
-        className="flex size-11 items-center justify-center rounded-full text-slate-500/80 hover:text-slate-300"
-      >
+      <SettingsGearLink className="flex size-11 items-center justify-center rounded-full text-slate-500/80 hover:text-slate-300">
         <Settings className="size-[1.15rem]" strokeWidth={1.75} />
-      </Link>
+      </SettingsGearLink>
     </div>
   )
 }

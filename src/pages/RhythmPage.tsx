@@ -703,7 +703,7 @@ export function RhythmPage() {
   const playGenRef = useRef(0)
   const startingRef = useRef(false)
   const startStop = useCallback(() => {
-    if (playingRef.current) {
+    if (playingRef.current || startingRef.current) {
       startingRef.current = false
       playGenRef.current += 1
       halt('user-stop')
@@ -714,17 +714,17 @@ export function RhythmPage() {
     startingRef.current = true
     claimNowPlaying()
     const ctx = preparePlaybackFromGesture()
-    void ensureKit().then((kit) => {
-      if (speedBuilder.enabled && speedBuilder.announce) {
-        kit?.preloadAnnounce()
-        void kit?.ensureAnnounce(speedBuilder.fromPct)
-      }
-    })
-    setPlaying(true)
-    startingRef.current = false
-    void waitUntilPlaybackRunning(ctx).then(() => {
+    void waitUntilPlaybackRunning(ctx).then((running) => {
       if (playGenRef.current !== gen) return
       startingRef.current = false
+      if (!running) return
+      void ensureKit().then((kit) => {
+        if (speedBuilder.enabled && speedBuilder.announce) {
+          kit?.preloadAnnounce()
+          void kit?.ensureAnnounce(speedBuilder.fromPct)
+        }
+      })
+      setPlaying(true)
     })
   }, [claimNowPlaying, ensureKit, halt, speedBuilder.announce, speedBuilder.enabled, speedBuilder.fromPct])
   const startStopRef = useRef(startStop)
@@ -862,15 +862,13 @@ export function RhythmPage() {
     const gen = ++playGenRef.current
     claimNowPlaying()
     const ctx = preparePlaybackFromGesture()
-    void ensureKit()
-    setDrumBarIndex(0)
-    setRecording(true)
-    setPlaying(true)
-    void waitUntilPlaybackRunning(ctx).then(() => {
-      if (playGenRef.current !== gen) {
-        setRecording(false)
-        setPlaying(false)
-      }
+    void waitUntilPlaybackRunning(ctx).then((running) => {
+      if (playGenRef.current !== gen) return
+      if (!running) return
+      void ensureKit()
+      setDrumBarIndex(0)
+      setRecording(true)
+      setPlaying(true)
     })
   }, [claimNowPlaying, ensureKit, halt, recording])
 
@@ -948,15 +946,13 @@ export function RhythmPage() {
     const gen = ++playGenRef.current
     claimNowPlaying()
     const ctx = preparePlaybackFromGesture()
-    void ensureKit()
-    setDrumBarIndex(0)
-    setRecording(true)
-    setPlaying(true)
-    void waitUntilPlaybackRunning(ctx).then(() => {
-      if (playGenRef.current !== gen) {
-        setRecording(false)
-        setPlaying(false)
-      }
+    void waitUntilPlaybackRunning(ctx).then((running) => {
+      if (playGenRef.current !== gen) return
+      if (!running) return
+      void ensureKit()
+      setDrumBarIndex(0)
+      setRecording(true)
+      setPlaying(true)
     })
   }, [claimNowPlaying, ensureKit, startNewBeat])
 
