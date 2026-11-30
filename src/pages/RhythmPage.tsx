@@ -1,5 +1,5 @@
 import { Check, ChevronDown, FileUp, GripVertical, Pencil, Play, Plus, Redo2, Square, Trash2, Undo2, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import { AppChrome } from '@/components/AppChrome'
@@ -426,12 +426,6 @@ export function RhythmPage() {
   )
 
   const modeRef = useRef(mode)
-  useEffect(() => {
-    if (modeRef.current === mode) return
-    modeRef.current = mode
-    setAccentEdit(false)
-    setPickerBeat(null)
-  }, [mode])
 
   const setGroupMix = (group: KitGroupId, db: number) => {
     setKitMix((currentMix) => ({ ...currentMix, [group]: db }))
@@ -691,6 +685,18 @@ export function RhythmPage() {
 
   const playingRef = useRef(playing)
   playingRef.current = playing
+
+  useLayoutEffect(() => {
+    if (modeRef.current === mode) return
+    modeRef.current = mode
+    if (playingRef.current) {
+      halt('mode-switch')
+      setPlaying(false)
+      setRecording(false)
+    }
+    setAccentEdit(false)
+    setPickerBeat(null)
+  }, [halt, mode])
   const nowPlayingSubtitle = formatNowPlayingSubtitle({
     mode,
     bpm: liveBpm || bpm,
@@ -714,16 +720,16 @@ export function RhythmPage() {
     startingRef.current = true
     claimNowPlaying()
     const ctx = preparePlaybackFromGesture()
-    void waitUntilPlaybackRunning(ctx).then((running) => {
+    void waitUntilPlaybackRunning(ctx).then(async (running) => {
       if (playGenRef.current !== gen) return
       startingRef.current = false
       if (!running) return
-      void ensureKit().then((kit) => {
-        if (speedBuilder.enabled && speedBuilder.announce) {
-          kit?.preloadAnnounce()
-          void kit?.ensureAnnounce(speedBuilder.fromPct)
-        }
-      })
+      const kit = await ensureKit()
+      if (playGenRef.current !== gen) return
+      if (speedBuilder.enabled && speedBuilder.announce) {
+        kit?.preloadAnnounce()
+        void kit?.ensureAnnounce(speedBuilder.fromPct)
+      }
       setPlaying(true)
     })
   }, [claimNowPlaying, ensureKit, halt, speedBuilder.announce, speedBuilder.enabled, speedBuilder.fromPct])
@@ -1223,7 +1229,7 @@ export function RhythmPage() {
                 <p className="mb-1.5 text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-slate-500">
                   Click sound
                 </p>
-                <ClickSoundPicker value={clickSound} onChange={setClickSound} />
+                <ClickSoundPicker value={clickSound} onChange={setClickSound} playing={playing} />
               </section>
             </div>
 

@@ -899,6 +899,7 @@ export class RhythmKit {
   private readonly reverbWet: GainNode
   private drums: Record<VoiceId, AudioBuffer>
   private clicks: Record<ClickSoundId, ClickPair>
+  private readonly clicksReady: Promise<void>
   private precountPair: ClickPair
   private readonly layers: LayerBank = {}
   private readonly rr = new Map<string, number>()
@@ -936,10 +937,13 @@ export class RhythmKit {
     this.drums = bakeSynthDrums(ctx)
     this.clicks = bakeClicks(ctx)
     this.precountPair = bakePrecount(ctx)
-    this.ready = Promise.all([
-      loadClicks(ctx, this.clicks).then((clicks) => {
+    this.clicksReady = loadClicks(ctx, this.clicks)
+      .then((clicks) => {
         this.clicks = clicks
-      }),
+      })
+      .catch(() => undefined)
+    this.ready = Promise.all([
+      this.clicksReady,
       loadCrocellLayers(ctx, this.layers, dynamicsFor(this.intensity).accentTier),
     ])
       .then(() => undefined)
@@ -999,6 +1003,11 @@ export class RhythmKit {
 
   whenReady(): Promise<void> {
     return this.ready
+  }
+
+  /** Every click sample (or its synth fallback) is decoded before this settles. */
+  ensureClicksReady(): Promise<void> {
+    return this.clicksReady
   }
 
   async unlock(): Promise<void> {

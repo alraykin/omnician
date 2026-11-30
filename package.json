@@ -35,6 +35,7 @@
     "test:audio-session": "npx --yes tsx scripts/audio-session.ts",
     "test:ios-prep": "npx --yes tsx scripts/ios-prep.ts",
     "test:click-subdivision": "npx --yes tsx scripts/click-subdivision.ts",
+    "test:click-swap": "npx --yes tsx scripts/click-sound-swap.ts",
     "test:drum-editor": "npx --yes tsx scripts/drum-editor.ts",
     "test:click-presets": "npx --yes tsx scripts/click-presets.ts",
     "test:drum-history": "npx --yes tsx scripts/drum-history.ts",

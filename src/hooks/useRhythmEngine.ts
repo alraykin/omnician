@@ -242,7 +242,7 @@ export function useRhythmEngine({
   forcePrecountRef.current = forcePrecount
   onBarLoopRef.current = onBarLoop
 
-  if (!playing || liveModeRef.current !== mode) {
+  if (!playing) {
     liveModeRef.current = mode
     liveBarsRef.current = bars
   }
@@ -268,6 +268,7 @@ export function useRhythmEngine({
     const kit = grabKit()
     if (!kit) return null
     await kit.unlock()
+    await kit.ensureClicksReady()
     return kit
   }, [grabKit])
 
@@ -376,6 +377,10 @@ export function useRhythmEngine({
     }
     retargetRef.current('tempo')
   }, [bpm, playing])
+
+  useLayoutEffect(() => {
+    if (playing && liveModeRef.current !== mode) stopScheduler('mode-switch')
+  }, [mode, playing, stopScheduler])
 
   useLayoutEffect(() => {
     if (!playing) {

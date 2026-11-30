@@ -5,15 +5,18 @@ import { cn } from '@/lib/utils'
 export function ClickSoundPicker({
   value,
   onChange,
+  playing = false,
 }: {
   value: ClickSoundId
   onChange: (id: ClickSoundId) => void
+  playing?: boolean
 }) {
   return (
     <div
       className="grid min-w-0 grid-cols-4 gap-1 overflow-hidden"
       data-section="click-sound"
       data-click-sounds="row"
+      data-click-preview={playing ? 'off' : 'on'}
     >
       {CLICK_SOUNDS.map((id) => (
         <button
@@ -23,7 +26,7 @@ export function ClickSoundPicker({
           aria-pressed={value === id}
           onClick={() => {
             onChange(id)
-            getOrCreateRhythmKit()?.previewClick(id)
+            if (!playing) getOrCreateRhythmKit()?.previewClick(id)
           }}
           className={cn(
             'h-8 min-w-0 overflow-hidden whitespace-nowrap rounded-lg px-0.5 text-center text-[0.62rem] font-semibold leading-none tracking-tight touch-manipulation sm:h-10 sm:rounded-xl sm:px-1 sm:text-sm',

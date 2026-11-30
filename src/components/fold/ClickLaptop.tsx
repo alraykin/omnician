@@ -104,7 +104,7 @@ export function ClickLaptop({
           <FoldTempoColumn bpm={bpm} liveBpm={liveBpm} onBpm={onBpm} onTap={onTap} className="h-full" />
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="h-11">
-              <ClickSoundPicker value={clickSound} onChange={onSound} />
+              <ClickSoundPicker value={clickSound} onChange={onSound} playing={playing} />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             <div
