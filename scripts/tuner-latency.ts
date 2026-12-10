@@ -207,6 +207,54 @@ console.log('\n==== silence / room noise (what the display does) ====')
   )
 }
 
+console.log('\n==== display average steadies jitter (no level gate) ====')
+{
+  const sr = 48000
+  const target = 110
+  const n = Math.floor(sr * 0.7)
+  const tone = new Float32Array(n)
+  for (let i = 0; i < n; i += 1) {
+    const t = i / sr
+    const wobble = 8 * Math.sin(2 * Math.PI * 6 * t)
+    const hz = target * 2 ** (wobble / 1200)
+    tone[i] = 0.2 * Math.sin(2 * Math.PI * hz * t)
+  }
+  const scratch = createPitchScratch()
+  const state = createSmoothState()
+  let prevHz: number | null = null
+  const raw: number[] = []
+  const shown: number[] = []
+  let firstMs = Number.NaN
+  for (let pos = MIN_WINDOW; pos + HOP <= tone.length; pos += HOP) {
+    const take = Math.min(pos, 32768)
+    const slice = tone.subarray(pos - take, pos)
+    const estimate = estimateFromFilled(slice, take, sr, scratch, prevHz)
+    if (estimate.frequency > 0) prevHz = estimate.frequency
+    const tMs = (pos / sr) * 1000
+    const next = pushEstimate(state, estimate.frequency, estimate.clarity, 0.05, tMs, HOP / sr)
+    if (estimate.frequency > 0) raw.push(cents(estimate.frequency, target))
+    if (next.hz) {
+      shown.push(cents(next.hz, target))
+      if (!Number.isFinite(firstMs)) firstMs = tMs
+    }
+  }
+  const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length
+  const sd = (values: number[]) => {
+    const m = mean(values)
+    return Math.sqrt(values.reduce((a, b) => a + (b - m) ** 2, 0) / values.length)
+  }
+  const rawSd = sd(raw.slice(40))
+  const shownSd = sd(shown.slice(40))
+  report(
+    Number.isFinite(firstMs) && firstMs < 80,
+    'wobbling A2 still shows promptly',
+    `first ${firstMs.toFixed(1)}ms`,
+  )
+  console.log(
+    `     detector hops σ ${rawSd.toFixed(2)}¢  displayed σ ${shownSd.toFixed(2)}¢ (hop-level jitter coverage is in tuner-display.ts)`,
+  )
+}
+
 if (failed) {
   console.error(`\n${failed} case(s) failed`)
   process.exit(1)

@@ -14,6 +14,7 @@
     "test:calibration": "npx --yes tsx scripts/tuner-calibration.ts",
     "test:accuracy": "npx --yes tsx scripts/tuner-accuracy.ts",
     "test:latency": "npx --yes tsx scripts/tuner-latency.ts",
+    "test:display": "npx --yes tsx scripts/tuner-display.ts",
     "test:a4": "npx --yes tsx scripts/a4-reference.ts",
     "test:note-freq": "npx --yes tsx scripts/note-frequencies.ts",
     "test:scheduler": "npx --yes tsx scripts/scheduler-after-preview.ts",

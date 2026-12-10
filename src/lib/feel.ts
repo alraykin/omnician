@@ -1,9 +1,13 @@
-/** Tight visual lock. Displayed cents are never pulled toward 0. */
-export const IN_TUNE_CENTS = 1
-export const IN_TUNE_EXIT_CENTS = 1.8
+/** Center indicator is green at or inside this offset. Displayed cents are never pulled toward 0. */
+export const IN_TUNE_CENTS = 2
+export const IN_TUNE_EXIT_CENTS = 2
 export const STRING_HYSTERESIS_CENTS = 32
-/** Hold inside ±1¢ this long before the peg sticks green for the session. */
+/** Hold inside ±2¢ this long before the peg sticks green for the session. */
 export { STICKY_HOLD_MS } from './sticky-tune'
+
+export function isInTune(cents: number): boolean {
+  return Number.isFinite(cents) && Math.abs(cents) <= IN_TUNE_CENTS
+}
 
 export const TUNER_FEEL = {
   inTuneCents: IN_TUNE_CENTS,

@@ -1,4 +1,4 @@
-/** Hold inside ±1¢ this long before a peg sticks green for the session. */
+/** Hold inside ±2¢ this long before a peg sticks green for the session. */
 export const STICKY_HOLD_MS = 1500
 
 export function allStringsSticky(

@@ -211,6 +211,15 @@ assert.doesNotMatch(workletSrc, /MIN_RMS/)
 assert.doesNotMatch(workletSrc, /highpass/)
 assert.doesNotMatch(workletSrc, /lowpass/)
 assert.match(workletSrc, /HOP = 256/)
+
+const smoothSrc = readFileSync(new URL('../src/lib/pitch-smooth.ts', import.meta.url), 'utf8')
+assert.match(smoothSrc, /DISPLAY_WINDOW_MS = 50/)
+assert.doesNotMatch(smoothSrc, /MIN_RMS/)
+assert.doesNotMatch(smoothSrc, /minRms/)
+assert.match(smoothSrc, /Math\.log2/)
+
+const feelSrc = readFileSync(new URL('../src/lib/feel.ts', import.meta.url), 'utf8')
+assert.match(feelSrc, /IN_TUNE_CENTS = 2/)
 assert.ok(
   micSrc.indexOf('mediaDevices.getUserMedia') < micSrc.indexOf('capture resume after gum'),
   'after getUserMedia, resume the capture context once — do not setSession',

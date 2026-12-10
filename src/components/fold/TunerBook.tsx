@@ -197,15 +197,14 @@ function BookScale({
     const tick = () => {
       const target = liveRef.current && centsRef.current !== null ? Math.max(-50, Math.min(50, centsRef.current)) : 0
       if (liveRef.current && centsRef.current !== null) {
-        const delta = target - shownRef.current
-        shownRef.current += delta * (Math.abs(delta) > 12 ? 1 : Math.abs(delta) > 6 ? 0.7 : 0.38)
+        shownRef.current = target
       } else {
         shownRef.current *= 0.9
       }
       const node = needleRef.current
       if (node) {
         const inDead = Math.abs(shownRef.current) < 2
-        const showInDead = inTuneRef.current && Math.abs(shownRef.current) <= 1.05
+        const showInDead = inTuneRef.current
         node.style.left = `calc(var(--fold-hinge-x, 50%) + ${shownRef.current / 50} * var(--fold-needle-reach, 40vw))`
         node.style.opacity = inDead && !showInDead ? '0' : liveRef.current ? '1' : '0.35'
       }

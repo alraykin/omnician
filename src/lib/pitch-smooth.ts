@@ -8,25 +8,29 @@ import {
   MAX_HZ,
 } from './yin'
 
+/** Sliding display window. Time-based so 44.1 kHz and 48 kHz feel the same. */
+export const DISPLAY_WINDOW_MS = 50
+
 export const SMOOTH = {
   minClarity: MIN_CLARITY,
   minClarityBass: MIN_CLARITY_BASS,
   minClarityFirst: MIN_CLARITY_FIRST,
   holdMs: 720,
-  medianSize: 3,
   onsetRatio: 2.1,
   octaveLo: 1.87,
   octaveHi: 2.14,
-  /** Follow a real jump; never lerp toward 0¢. */
-  snapCents: 36,
-  /** Light exponential on sustain — jitter only, no fake settling. */
-  sustainAlpha: 0.28,
+  displayWindowMs: DISPLAY_WINDOW_MS,
+}
+
+export type DisplaySample = {
+  at: number
+  logHz: number
+  weight: number
 }
 
 export type SmoothState = {
   hz: number | null
-  centsHz: number | null
-  median: number[]
+  display: DisplaySample[]
   lastRms: number
   envRms: number
   lastOkAt: number
@@ -37,19 +41,13 @@ export type SmoothState = {
 export function createSmoothState(): SmoothState {
   return {
     hz: null,
-    centsHz: null,
-    median: [],
+    display: [],
     lastRms: 0,
     envRms: 0,
     lastOkAt: 0,
     held: false,
     octaveHits: 0,
   }
-}
-
-function median(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b)
-  return sorted[Math.floor(sorted.length / 2)]
 }
 
 function octavePair(a: number, b: number): boolean {
@@ -72,6 +70,40 @@ function passes(frequency: number, clarity: number, first: boolean): boolean {
   return clarity >= floor
 }
 
+function displayWeight(clarity: number): number {
+  if (!Number.isFinite(clarity) || clarity <= 0) return 0.05
+  return Math.max(0.05, Math.min(1, clarity))
+}
+
+function trimDisplay(state: SmoothState, nowMs: number): void {
+  const cut = nowMs - DISPLAY_WINDOW_MS
+  while (state.display.length > 1 && state.display[0] && state.display[0].at < cut) {
+    state.display.shift()
+  }
+}
+
+function averagedHz(samples: DisplaySample[]): number | null {
+  let weight = 0
+  let sum = 0
+  for (const sample of samples) {
+    weight += sample.weight
+    sum += sample.logHz * sample.weight
+  }
+  if (!(weight > 0)) return null
+  const hz = 2 ** (sum / weight)
+  return Number.isFinite(hz) && hz > 0 ? hz : null
+}
+
+function pushDisplay(state: SmoothState, hz: number, clarity: number, nowMs: number): number {
+  state.display.push({
+    at: nowMs,
+    logHz: Math.log2(hz),
+    weight: displayWeight(clarity),
+  })
+  trimDisplay(state, nowMs)
+  return averagedHz(state.display) ?? hz
+}
+
 export type SmoothResult = {
   hz: number | null
   snapped: boolean
@@ -80,9 +112,10 @@ export type SmoothResult = {
 }
 
 /**
- * Fast lock on a new pluck (raw Hz — not pulled to 0¢). Loudness never
- * decides whether a note is shown — only YIN clarity / periodicity.
- * Onset still resets the smoother; it is not required to display a note.
+ * Fast lock on a new pluck. Loudness never decides whether a note is shown —
+ * only YIN clarity / periodicity. Display Hz is a ~50 ms log-frequency average
+ * of detector hops (clarity-weighted). Onset resets that window so the last
+ * note does not smear into the next; the first hop still shows immediately.
  */
 export function pushEstimate(
   state: SmoothState,
@@ -95,7 +128,11 @@ export function pushEstimate(
   const first = state.hz === null
   const rising = state.lastRms > 0 && signal > state.lastRms * SMOOTH.onsetRatio
   const strong = passes(rawHz, clarity, first)
-  const onset = strong && (first || state.held || rising)
+  const noteJump =
+    state.hz !== null &&
+    !octavePair(rawHz, state.hz) &&
+    Math.abs(1200 * Math.log2(rawHz / state.hz)) > 80
+  const onset = strong && (first || state.held || rising || noteJump)
 
   state.envRms = Math.max(signal, state.envRms * 0.988)
 
@@ -125,24 +162,17 @@ export function pushEstimate(
     state.held = false
 
     if (onset) {
-      state.hz = rawHz
-      state.centsHz = rawHz
-      state.median = [rawHz]
+      state.display = []
+      const hz = pushDisplay(state, rawHz, clarity, nowMs)
+      state.hz = hz
       state.envRms = signal
       state.octaveHits = 0
-      return { hz: rawHz, snapped: true, held: false, onset }
+      return { hz, snapped: true, held: false, onset }
     }
 
-    const window = state.median
-    window.push(rawHz)
-    if (window.length > SMOOTH.medianSize) window.shift()
-    const mid = window.length >= 3 ? median(window) : rawHz
-    const prev = state.centsHz ?? mid
-    const jump = Math.abs(1200 * Math.log2(mid / prev))
-    const next = jump > SMOOTH.snapCents ? mid : prev + SMOOTH.sustainAlpha * (mid - prev)
-    state.centsHz = next
-    state.hz = next
-    return { hz: next, snapped: false, held: false, onset: false }
+    const hz = pushDisplay(state, rawHz, clarity, nowMs)
+    state.hz = hz
+    return { hz, snapped: false, held: false, onset: false }
   }
 
   state.lastRms *= 0.9
@@ -152,8 +182,7 @@ export function pushEstimate(
   }
 
   state.hz = null
-  state.centsHz = null
-  state.median = []
+  state.display = []
   state.held = false
   state.octaveHits = 0
   return { hz: null, snapped: false, held: false, onset: false }

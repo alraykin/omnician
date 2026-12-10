@@ -875,7 +875,7 @@ function statusMessage(
   }
   return instrumentMode
     ? 'Auto is off in Settings. The red peg is locked — play that string, or tap another peg speaker to change the target and play its pitch.'
-    : 'Play a steady note. The needle follows true cents; green lock is ±1.0 ¢ and never hides the number.'
+    : 'Play a steady note. The needle follows true cents; green lock is ±2 ¢ and never hides the number.'
 }
 
 function ordinal(value: number): string {
