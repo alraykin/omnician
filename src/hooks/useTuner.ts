@@ -7,6 +7,7 @@ import {
   setTunerA4,
   stopTuner,
   subscribeTuner,
+  warmPitchWorklet,
   type TunerDebugInfo,
   type TunerReading,
   type TunerSnapshot,
@@ -23,6 +24,9 @@ export function useTuner(a4Hz = A4_HZ) {
   }, [a4Hz])
 
   useEffect(() => subscribeTuner(setState), [])
+  useEffect(() => {
+    void warmPitchWorklet()
+  }, [])
 
   return {
     status: state.status,

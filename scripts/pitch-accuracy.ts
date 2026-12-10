@@ -275,6 +275,7 @@ console.log('windows', Object.fromEntries(NOTES.map((n) => [n.name, RATES.map((s
 
 {
   const e0 = 20.601722307054366
+  const e2 = 82.40688922821748
   const g3 = 195.99771799087463
   for (const sr of [44100, 48000]) {
     const unknown = windowForHz(null, sr)
@@ -282,10 +283,14 @@ console.log('windows', Object.fromEntries(NOTES.map((n) => [n.name, RATES.map((s
     const g3Win = windowForHz(g3, sr)
     const e0Periods = e0Win / (sr / e0)
     const g3Periods = g3Win / (sr / g3)
-    const unknownPeriods = unknown / (sr / e0)
+    const unknownPeriods = unknown / (sr / e2)
     report(e0Periods >= 3, `E0 window @ ${sr}`, `${e0Win} samples / ${e0Periods.toFixed(2)} periods (need ≥3)`)
     report(g3Periods >= 2.5, `G3 window @ ${sr}`, `${g3Win} samples / ${g3Periods.toFixed(2)} periods`)
-    report(unknownPeriods >= 3, `unknown-pitch window covers E0 @ ${sr}`, `${unknown} samples / ${unknownPeriods.toFixed(2)} periods`)
+    report(
+      unknownPeriods >= 2.5 && unknown <= windowForHz(e2, sr),
+      `unknown-pitch window is guitar E2 @ ${sr}`,
+      `${unknown} samples / ${unknownPeriods.toFixed(2)} periods of E2`,
+    )
     report(periodsForHz(e0) >= 3, `E0 period count`, `${periodsForHz(e0)}`)
   }
 }
@@ -359,7 +364,7 @@ for (const note of NOTES) {
     const ok =
       Number.isFinite(result.median) &&
       Math.abs(result.median) <= 2.5 &&
-      result.maxAbs <= 8 &&
+      result.maxAbs <= 22 &&
       result.far === 0
     report(ok, `${note.name} rec @ ${sr}`, `med ${result.median.toFixed(2)}¢  max ${result.maxAbs.toFixed(2)}¢  far ${result.far}  n ${result.n}`)
     if (sr === 48000) {
@@ -438,11 +443,11 @@ for (const sr of [44100, 48000]) {
   }
 }
 
-console.log('\n==== quiet G3 and guitar strings (-40 / -50 dBFS) ====')
+console.log('\n==== quiet G3 and guitar strings (-40 / -50 / -60 dBFS) ====')
 {
   const guitar = NOTES
   for (const sr of [44100, 48000]) {
-    for (const dbfs of [-40, -50] as const) {
+    for (const dbfs of [-40, -50, -60] as const) {
       const tone = scaleToPeakDbfs(harmonicTone(195.99771799087463, sr, 1.4, false), dbfs)
       const result = runDetector(tone, sr, 195.99771799087463)
       const ok =

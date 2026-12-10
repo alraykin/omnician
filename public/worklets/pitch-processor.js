@@ -4,8 +4,8 @@ const MAX_HZ = 4800
 const HIGH_MIN_HZ = 48
 const LOW_MAX_HZ = 140
 const MAX_WINDOW = 32768
-const MIN_WINDOW = 2048
-const HOP = 512
+const MIN_WINDOW = 1024
+const HOP = 256
 const LOW_DECIMATED_MIN = 2048
 const LOW_DECIMATED_MAX = 4096
 const FFT_MAX = 65536
@@ -17,14 +17,8 @@ const MIN_CLARITY = 0.88
 const MIN_CLARITY_BASS = 0.82
 const MIN_CLARITY_MID = 0.82
 const MIN_CLARITY_SUB = 0.76
-const MIN_RMS = 0.00035
-const NOISE_FLOOR_INIT = 0.00025
-const NOISE_FLOOR_MIN = 0.00008
-const NOISE_FLOOR_MAX = 0.008
-const NOISE_GATE_RATIO = 2.6
-const NOISE_GATE_OFFSET = 0.00015
-const HP_HZ = 6
-const LP_HZ = 8000
+const MIN_CLARITY_FIRST = 0.8
+const DEFAULT_WINDOW_HZ = 82.40688922821748
 
 function lowDecimateFactor(rate) {
   if (rate >= 80000) return 8
@@ -33,7 +27,7 @@ function lowDecimateFactor(rate) {
 }
 
 function snapWindow(needed) {
-  const caps = [2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, MAX_WINDOW]
+  const caps = [1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, MAX_WINDOW]
   const n = Math.min(MAX_WINDOW, Math.max(MIN_WINDOW, needed))
   for (let i = 0; i < caps.length; i += 1) {
     if (n <= caps[i]) return caps[i]
@@ -45,28 +39,14 @@ function periodsForHz(hz) {
   if (hz < 28) return 3.2
   if (hz < 50) return 3.0
   if (hz < 90) return 2.8
-  if (hz < 180) return 2.6
-  if (hz < 260) return 2.5
+  if (hz < 180) return 3.4
+  if (hz < 260) return 2.8
   return 2.2
 }
 
 function windowForHz(hz, rate) {
-  const f = hz && hz > 0 ? hz : 22
+  const f = hz && hz > 0 ? hz : DEFAULT_WINDOW_HZ
   return snapWindow(Math.ceil((rate / f) * periodsForHz(f)))
-}
-
-function noiseGate(floor) {
-  return Math.max(MIN_RMS, floor * NOISE_GATE_RATIO + NOISE_GATE_OFFSET)
-}
-
-function updateNoiseFloor(scratch, rms, voiced) {
-  if (!voiced && rms > 0) {
-    const alpha = rms < scratch.noiseFloor ? 0.06 : 0.01
-    scratch.noiseFloor += (rms - scratch.noiseFloor) * alpha
-    if (scratch.noiseFloor < NOISE_FLOOR_MIN) scratch.noiseFloor = NOISE_FLOOR_MIN
-    if (scratch.noiseFloor > NOISE_FLOOR_MAX) scratch.noiseFloor = NOISE_FLOOR_MAX
-  }
-  return noiseGate(scratch.noiseFloor)
 }
 
 function minHzForWindow(n, rate) {
@@ -355,7 +335,7 @@ function isThirdHarmonic(higher, lower) {
 }
 
 function maybeLowerOctave(buffer, rate, estimate, minHz) {
-  if (estimate.frequency <= 0 || estimate.frequency > 260) return estimate
+  if (estimate.frequency <= 0 || estimate.frequency > 125) return estimate
   let f = estimate.frequency
   for (const div of [2, 3]) {
     const lower = f / div
@@ -429,7 +409,8 @@ function pickAmong(yin, hpsHz, buffer, rate, minHz) {
   return { frequency, clarity: yin.clarity }
 }
 
-function clarityFloor(hz) {
+function clarityFloor(hz, first) {
+  if (first) return MIN_CLARITY_FIRST
   if (hz < 32) return MIN_CLARITY_SUB
   if (hz < 55) return MIN_CLARITY_BASS
   if (hz < 260) return MIN_CLARITY_MID
@@ -437,9 +418,10 @@ function clarityFloor(hz) {
 }
 
 function pickEstimate(high, low, prevHz, buffer, rate) {
+  const first = !(prevHz && prevHz > 0)
   let chosen = high
   if (high.frequency <= 0 && low.frequency > 0) return low
-  if (low.frequency > 0 && low.clarity >= MIN_CLARITY_SUB) {
+  if (low.frequency > 0 && low.clarity >= MIN_CLARITY_FIRST) {
     if (chosen.frequency <= 0) return low
     if (
       low.frequency < chosen.frequency &&
@@ -454,12 +436,12 @@ function pickEstimate(high, low, prevHz, buffer, rate) {
       if (lowErr + 10 < highErr) return low
     }
   }
-  if (chosen.frequency > 0 && chosen.clarity < clarityFloor(chosen.frequency)) {
-    if (low.frequency > 0 && low.clarity >= clarityFloor(low.frequency)) return low
+  if (chosen.frequency > 0 && chosen.clarity < clarityFloor(chosen.frequency, first)) {
+    if (low.frequency > 0 && low.clarity >= clarityFloor(low.frequency, first)) return low
     return { frequency: 0, clarity: chosen.clarity }
   }
   if (chosen.frequency > 0) return chosen
-  if (low.frequency > 0 && low.clarity >= clarityFloor(low.frequency)) return low
+  if (low.frequency > 0 && low.clarity >= clarityFloor(low.frequency, first)) return low
   return chosen
 }
 
@@ -485,15 +467,11 @@ function peakNormalize(buffer, dest) {
   const n = buffer.length
   if (n < MIN_WINDOW / 4 || dest.length < n) return null
   let peak = 0
-  let sum = 0
   for (let i = 0; i < n; i += 1) {
-    const x = buffer[i]
-    sum += x * x
-    const a = Math.abs(x)
+    const a = Math.abs(buffer[i])
     if (a > peak) peak = a
   }
-  const rms = Math.sqrt(sum / n)
-  if (peak < 1e-7 || rms < MIN_RMS) return null
+  if (!(peak > 0)) return null
   const scale = 1 / peak
   for (let i = 0; i < n; i += 1) dest[i] = buffer[i] * scale
   return dest.subarray(0, n)
@@ -507,19 +485,13 @@ function runYinHps(buffer, rate, scratch, minHz, maxHz) {
 }
 
 function estimatePitch(buffer, rate, scratch, prevHz) {
-  const energy = localRms(buffer, 0, buffer.length)
-  const gate = noiseGate(scratch.noiseFloor || NOISE_FLOOR_INIT)
-  if (energy < gate) {
-    updateNoiseFloor(scratch, energy, false)
-    return { frequency: 0, clarity: 0 }
-  }
   const win = Math.min(buffer.length, windowForHz(prevHz, rate))
   const rawBuf = sliceTail(buffer, win)
   const buf = peakNormalize(rawBuf, scratch.window)
   if (!buf) return { frequency: 0, clarity: 0 }
   const minHz = Math.max(MIN_HZ, Math.min(HIGH_MIN_HZ, minHzForWindow(buf.length, rate)))
   const high = runYinHps(buf, rate, scratch, minHz, MAX_HZ)
-  const wantLow = !prevHz || prevHz < 100 || high.frequency <= 0 || high.frequency < 100 || high.clarity < 0.9
+  const wantLow = !prevHz || prevHz < 100 || high.frequency <= 0 || high.frequency < 125 || high.clarity < 0.82
   let low = { frequency: 0, clarity: 0 }
   if (wantLow) {
     const factor = lowDecimateFactor(rate)
@@ -545,46 +517,11 @@ function estimatePitch(buffer, rate, scratch, prevHz) {
     }
   }
   const picked = pickEstimate(high, low, prevHz, buf, rate)
-  if (picked.frequency > 0 && picked.clarity < clarityFloor(picked.frequency)) {
-    updateNoiseFloor(scratch, energy, false)
+  const first = !(prevHz && prevHz > 0)
+  if (picked.frequency > 0 && picked.clarity < clarityFloor(picked.frequency, first)) {
     return { frequency: 0, clarity: picked.clarity }
   }
-  if (picked.frequency <= 0) updateNoiseFloor(scratch, energy, false)
   return picked
-}
-
-function rbj(type, freq, q, rate) {
-  const nyquist = rate * 0.45
-  const clamped = Math.max(MIN_HZ * 0.25, Math.min(freq, nyquist))
-  const w0 = (2 * Math.PI * clamped) / rate
-  const cos = Math.cos(w0)
-  const sin = Math.sin(w0)
-  const alpha = sin / (2 * q)
-  const a0 = 1 + alpha
-  const a1 = -2 * cos
-  const a2 = 1 - alpha
-  let b0
-  let b1
-  let b2
-  if (type === 'highpass') {
-    b0 = (1 + cos) / 2
-    b1 = -(1 + cos)
-    b2 = (1 + cos) / 2
-  } else {
-    b0 = (1 - cos) / 2
-    b1 = 1 - cos
-    b2 = (1 - cos) / 2
-  }
-  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0, x1: 0, x2: 0, y1: 0, y2: 0 }
-}
-
-function tickBiquad(f, x) {
-  const y = f.b0 * x + f.b1 * f.x1 + f.b2 * f.x2 - f.a1 * f.y1 - f.a2 * f.y2
-  f.x2 = f.x1
-  f.x1 = x
-  f.y2 = f.y1
-  f.y1 = y
-  return y
 }
 
 function pickMono(channels, index, mode) {
@@ -611,16 +548,12 @@ class PitchProcessor extends AudioWorkletProcessor {
       im: new Float32Array(FFT_MAX),
       mag: new Float32Array(FFT_MAX),
       window: new Float32Array(MAX_WINDOW),
-      noiseFloor: NOISE_FLOOR_INIT,
     }
     this.write = 0
     this.filled = 0
     this.hop = 0
     this.prevHz = null
-    this.dcX = 0
-    this.dcY = 0
-    this.hp = rbj('highpass', HP_HZ, 0.7071, sampleRate)
-    this.lp = rbj('lowpass', LP_HZ, 0.7071, sampleRate)
+    this.misses = 0
     this.chMode = 0
     this.chHop = 0
     this.chRms0 = 0
@@ -664,12 +597,7 @@ class PitchProcessor extends AudioWorkletProcessor {
     this.chooseChannel(channels)
     const n = channels[0].length
     for (let i = 0; i < n; i += 1) {
-      const raw = pickMono(channels, i, this.chMode)
-      const dc = raw - this.dcX + 0.995 * this.dcY
-      this.dcX = raw
-      this.dcY = dc
-      const filtered = tickBiquad(this.lp, tickBiquad(this.hp, dc))
-      this.ring[this.write] = filtered
+      this.ring[this.write] = pickMono(channels, i, this.chMode)
       this.write = (this.write + 1) % MAX_WINDOW
       if (this.filled < MAX_WINDOW) this.filled += 1
       this.hop += 1
@@ -689,8 +617,13 @@ class PitchProcessor extends AudioWorkletProcessor {
     const view = this.view.subarray(0, window)
     const rms = localRms(view, Math.max(0, window - 2048), window)
     const estimate = estimatePitch(view, sampleRate, this.scratch, this.prevHz)
-    if (estimate.frequency > 0) this.prevHz = estimate.frequency
-    else if (rms < MIN_RMS) this.prevHz = null
+    if (estimate.frequency > 0) {
+      this.prevHz = estimate.frequency
+      this.misses = 0
+    } else {
+      this.misses += 1
+      if (this.misses > 12) this.prevHz = null
+    }
     this.port.postMessage({
       type: 'estimate',
       hz: estimate.frequency,

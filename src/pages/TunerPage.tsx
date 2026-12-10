@@ -112,7 +112,6 @@ export function TunerPage() {
   const [celebrate, setCelebrate] = useState(() => demo.glow)
   const [showDebug, setShowDebug] = useState(false)
   const inTuneRef = useRef(false)
-  const autoPendingRef = useRef<{ id: string; hits: number } | null>(null)
   const holdRef = useRef<{ id: string; timer: number } | null>(null)
   const celebratedRef = useRef(demo.glow)
   const initialTuningRef = useRef<string | null>(null)
@@ -238,18 +237,7 @@ export function TunerPage() {
 
   useEffect(() => {
     if (!autoString || !tracked) return
-    if (tracked.string.id === autoId) {
-      autoPendingRef.current = null
-      return
-    }
-    const pending = autoPendingRef.current
-    if (!pending || pending.id !== tracked.string.id) {
-      autoPendingRef.current = { id: tracked.string.id, hits: 1 }
-      return
-    }
-    pending.hits += 1
-    if (pending.hits < 2) return
-    autoPendingRef.current = null
+    if (tracked.string.id === autoId) return
     setAutoId(tracked.string.id)
     const index = strings.findIndex((item) => item.id === tracked.string.id)
     if (index >= 0) setFocusIndex(index)

@@ -298,22 +298,12 @@ function tunerSoftLimitCurve(): Float32Array<ArrayBuffer> {
   return curve
 }
 
-/** Mono downmix + 6 Hz high-pass + 8 kHz low-pass + ~+12 dB with tanh limit. No AGC. */
+/** Mono downmix + ~+12 dB with tanh limit. No high-pass, low-pass, AGC, or noise filter. */
 export function connectRawInput(audio: AudioContext, source: AudioNode, dest: AudioNode): GainNode {
   const mono = audio.createGain()
   mono.channelCount = 1
   mono.channelCountMode = 'explicit'
   mono.channelInterpretation = 'speakers'
-
-  const highpass = audio.createBiquadFilter()
-  highpass.type = 'highpass'
-  highpass.frequency.value = 6
-  highpass.Q.value = 0.707
-
-  const lowpass = audio.createBiquadFilter()
-  lowpass.type = 'lowpass'
-  lowpass.frequency.value = 8000
-  lowpass.Q.value = 0.707
 
   const boost = audio.createGain()
   boost.gain.value = TUNER_INPUT_GAIN
@@ -323,9 +313,7 @@ export function connectRawInput(audio: AudioContext, source: AudioNode, dest: Au
   limit.oversample = '2x'
 
   source.connect(mono)
-  mono.connect(highpass)
-  highpass.connect(lowpass)
-  lowpass.connect(boost)
+  mono.connect(boost)
   boost.connect(limit)
   limit.connect(dest)
 

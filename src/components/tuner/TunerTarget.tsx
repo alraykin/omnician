@@ -29,7 +29,7 @@ export function TunerTarget({ cents, inTune, active }: TunerTargetProps) {
       if (live && targetCents !== null) {
         const clamped = Math.max(-50, Math.min(50, targetCents))
         const delta = clamped - shownRef.current
-        const follow = Math.abs(delta) > 8 ? 0.48 : 0.34
+        const follow = Math.abs(delta) > 12 ? 1 : Math.abs(delta) > 6 ? 0.7 : 0.38
         shownRef.current += delta * follow
       } else {
         shownRef.current *= 0.9

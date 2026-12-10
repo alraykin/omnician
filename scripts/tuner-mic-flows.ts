@@ -193,6 +193,24 @@ assert.match(micSrc, /voiceIsolation: false/)
 assert.match(micSrc, /TUNER_INPUT_GAIN_DB = 12/)
 assert.match(micSrc, /createWaveShaper/)
 assert.match(micSrc, /export function connectRawInput/)
+const connectRaw = micSrc.slice(micSrc.indexOf('export function connectRawInput'))
+assert.doesNotMatch(connectRaw, /createBiquadFilter/)
+assert.doesNotMatch(connectRaw, /highpass/)
+assert.doesNotMatch(connectRaw, /lowpass/)
+
+const yinSrc = readFileSync(new URL('../src/lib/yin.ts', import.meta.url), 'utf8')
+assert.doesNotMatch(yinSrc, /noiseGate/)
+assert.doesNotMatch(yinSrc, /updateNoiseFloor/)
+assert.doesNotMatch(yinSrc, /MIN_RMS/)
+assert.match(yinSrc, /MIN_CLARITY_FIRST/)
+assert.match(yinSrc, /HOP = 256/)
+
+const workletSrc = readFileSync(new URL('../public/worklets/pitch-processor.js', import.meta.url), 'utf8')
+assert.doesNotMatch(workletSrc, /noiseGate/)
+assert.doesNotMatch(workletSrc, /MIN_RMS/)
+assert.doesNotMatch(workletSrc, /highpass/)
+assert.doesNotMatch(workletSrc, /lowpass/)
+assert.match(workletSrc, /HOP = 256/)
 assert.ok(
   micSrc.indexOf('mediaDevices.getUserMedia') < micSrc.indexOf('capture resume after gum'),
   'after getUserMedia, resume the capture context once — do not setSession',

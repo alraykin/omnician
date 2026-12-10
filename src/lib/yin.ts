@@ -4,17 +4,18 @@
  * multi-candidate picking and an HPS octave check so a weak/missing
  * fundamental (bass, drop tunings) is not read as 2f/3f.
  *
- * Adaptive window: ≥ ~3 periods of the lowest target (E0 ≈ 20.6 Hz →
- * ~150 ms at 48 kHz); 7/8-string and bass keep a longer window.
+ * Adaptive window: first guess is sized for guitar E2 (~2.8 periods),
+ * then grows once a pitch is known (bass/E0 keep the long window).
+ * No RMS / noise-floor / dBFS gate — show a note from YIN clarity only.
  */
 
 export const MIN_HZ = 16
 export const MAX_HZ = 4800
 export const HIGH_MIN_HZ = 48
 export const LOW_MAX_HZ = 140
-export const MIN_WINDOW = 2048
+export const MIN_WINDOW = 1024
 export const MAX_WINDOW = 32768
-export const HOP = 512
+export const HOP = 256
 export const LOW_DECIMATED_MIN = 2048
 export const LOW_DECIMATED_MAX = 4096
 export const FFT_MAX = 65536
@@ -26,13 +27,10 @@ export const MIN_CLARITY = 0.88
 export const MIN_CLARITY_BASS = 0.82
 export const MIN_CLARITY_MID = 0.82
 export const MIN_CLARITY_SUB = 0.76
-/** Hard silence floor. Adaptive noise tracking sits above this. ~-69 dBFS RMS. */
-export const MIN_RMS = 0.00035
-export const NOISE_FLOOR_INIT = 0.00025
-export const NOISE_FLOOR_MIN = 0.00008
-export const NOISE_FLOOR_MAX = 0.008
-export const NOISE_GATE_RATIO = 2.6
-export const NOISE_GATE_OFFSET = 0.00015
+/** First lock after silence: periodicity only, no loudness. */
+export const MIN_CLARITY_FIRST = 0.8
+/** Open E2 — first-guess window when we do not yet have a pitch. */
+export const DEFAULT_WINDOW_HZ = 82.40688922821748
 export const CLARITY_K = 0.9
 
 export type PitchEstimate = {
@@ -49,7 +47,6 @@ export type PitchScratch = {
   im: Float32Array
   mag: Float32Array
   window: Float32Array
-  noiseFloor: number
 }
 
 export type YinResult = PitchEstimate & {
@@ -67,22 +64,7 @@ export function createPitchScratch(maxWindow = MAX_WINDOW): PitchScratch {
     im: new Float32Array(FFT_MAX),
     mag: new Float32Array(FFT_MAX),
     window: new Float32Array(maxWindow),
-    noiseFloor: NOISE_FLOOR_INIT,
   }
-}
-
-export function noiseGate(floor: number): number {
-  return Math.max(MIN_RMS, floor * NOISE_GATE_RATIO + NOISE_GATE_OFFSET)
-}
-
-/** Track quiet background so a weak G3 still passes without opening up to hiss. */
-export function updateNoiseFloor(scratch: PitchScratch, rms: number, voiced: boolean): number {
-  if (!voiced && rms > 0) {
-    const alpha = rms < scratch.noiseFloor ? 0.06 : 0.01
-    scratch.noiseFloor += (rms - scratch.noiseFloor) * alpha
-    scratch.noiseFloor = Math.max(NOISE_FLOOR_MIN, Math.min(NOISE_FLOOR_MAX, scratch.noiseFloor))
-  }
-  return noiseGate(scratch.noiseFloor)
 }
 
 export function lowDecimateFactor(sampleRate: number): number {
@@ -92,7 +74,7 @@ export function lowDecimateFactor(sampleRate: number): number {
 }
 
 function snapWindow(needed: number): number {
-  const caps = [2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, MAX_WINDOW]
+  const caps = [1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, MAX_WINDOW]
   const n = Math.min(MAX_WINDOW, Math.max(MIN_WINDOW, needed))
   for (const cap of caps) {
     if (n <= cap) return cap
@@ -104,14 +86,14 @@ export function periodsForHz(hz: number): number {
   if (hz < 28) return 3.2
   if (hz < 50) return 3.0
   if (hz < 90) return 2.8
-  if (hz < 180) return 2.6
-  if (hz < 260) return 2.5
+  if (hz < 180) return 3.4
+  if (hz < 260) return 2.8
   return 2.2
 }
 
-/** Adaptive analysis window: ≥3 periods on lows (~150 ms at E0 / 48 kHz). */
+/** Adaptive analysis window. Unknown pitch uses guitar E2, not bass E0. */
 export function windowForHz(hz: number | null, sampleRate: number): number {
-  const f = hz && hz > 0 ? hz : 22
+  const f = hz && hz > 0 ? hz : DEFAULT_WINDOW_HZ
   return snapWindow(Math.ceil((sampleRate / f) * periodsForHz(f)))
 }
 
@@ -507,7 +489,7 @@ export function maybeLowerOctave(
   estimate: PitchEstimate,
   minHz = MIN_HZ,
 ): PitchEstimate {
-  if (estimate.frequency <= 0 || estimate.frequency > 260) return estimate
+  if (estimate.frequency <= 0 || estimate.frequency > 125) return estimate
   let f = estimate.frequency
   for (const div of [2, 3]) {
     const lower = f / div
@@ -605,7 +587,8 @@ function pickAmong(
   return { frequency, clarity: yin.clarity }
 }
 
-function clarityFloor(hz: number): number {
+export function clarityFloor(hz: number, first = false): number {
+  if (first) return MIN_CLARITY_FIRST
   if (hz < 32) return MIN_CLARITY_SUB
   if (hz < 55) return MIN_CLARITY_BASS
   if (hz < 260) return MIN_CLARITY_MID
@@ -619,9 +602,10 @@ function pickEstimate(
   buffer: ArrayLike<number>,
   sampleRate: number,
 ): PitchEstimate {
+  const first = !(prevHz && prevHz > 0)
   let chosen = high
   if (high.frequency <= 0 && low.frequency > 0) return low
-  if (low.frequency > 0 && low.clarity >= MIN_CLARITY_SUB) {
+  if (low.frequency > 0 && low.clarity >= MIN_CLARITY_FIRST) {
     if (chosen.frequency <= 0) return low
     if (
       low.frequency < chosen.frequency &&
@@ -636,12 +620,12 @@ function pickEstimate(
       if (lowErr + 10 < highErr) return low
     }
   }
-  if (chosen.frequency > 0 && chosen.clarity < clarityFloor(chosen.frequency)) {
-    if (low.frequency > 0 && low.clarity >= clarityFloor(low.frequency)) return low
+  if (chosen.frequency > 0 && chosen.clarity < clarityFloor(chosen.frequency, first)) {
+    if (low.frequency > 0 && low.clarity >= clarityFloor(low.frequency, first)) return low
     return { frequency: 0, clarity: chosen.clarity }
   }
   if (chosen.frequency > 0) return chosen
-  if (low.frequency > 0 && low.clarity >= clarityFloor(low.frequency)) return low
+  if (low.frequency > 0 && low.clarity >= clarityFloor(low.frequency, first)) return low
   return chosen
 }
 
@@ -687,7 +671,7 @@ function peakNormalize(
     if (a > peak) peak = a
   }
   const rms = Math.sqrt(sum / n)
-  if (peak < 1e-7 || rms < MIN_RMS) return null
+  if (!(peak > 0)) return null
   const scale = 1 / peak
   for (let i = 0; i < n; i += 1) dest[i] = buffer[i] * scale
   return { view: dest.subarray(0, n), rms }
@@ -711,7 +695,7 @@ function runYinHps(
 /**
  * FastYIN baseline + HPS/multi-candidate octave check.
  * Dual-path: full-rate adaptive window, plus a decimated long window for E0–E2.
- * Low-clarity frames are rejected — we do not guess, and we never snap to 0¢.
+ * Runs every hop. Loudness is ignored; low-clarity frames are not shown.
  */
 export function estimatePitch(
   buffer: ArrayLike<number>,
@@ -719,13 +703,6 @@ export function estimatePitch(
   scratch: PitchScratch,
   prevHz: number | null = null,
 ): PitchEstimate {
-  const energy = localRms(buffer)
-  const gate = noiseGate(scratch.noiseFloor)
-  if (energy < gate) {
-    updateNoiseFloor(scratch, energy, false)
-    return { frequency: 0, clarity: 0 }
-  }
-
   const win = Math.min(buffer.length, windowForHz(prevHz, sampleRate))
   const rawBuf = sliceTail(buffer, win)
   const norm = peakNormalize(rawBuf, scratch.window)
@@ -738,8 +715,8 @@ export function estimatePitch(
     !prevHz ||
     prevHz < 100 ||
     high.frequency <= 0 ||
-    high.frequency < 100 ||
-    high.clarity < 0.9
+    high.frequency < 125 ||
+    high.clarity < 0.82
   let low: PitchEstimate = { frequency: 0, clarity: 0 }
   if (wantLow) {
     const factor = lowDecimateFactor(sampleRate)
@@ -774,11 +751,10 @@ export function estimatePitch(
   }
 
   const picked = pickEstimate(high, low, prevHz, buf, sampleRate)
-  if (picked.frequency > 0 && picked.clarity < clarityFloor(picked.frequency)) {
-    updateNoiseFloor(scratch, energy, false)
+  const first = !(prevHz && prevHz > 0)
+  if (picked.frequency > 0 && picked.clarity < clarityFloor(picked.frequency, first)) {
     return { frequency: 0, clarity: picked.clarity }
   }
-  if (picked.frequency <= 0) updateNoiseFloor(scratch, energy, false)
   return picked
 }
 

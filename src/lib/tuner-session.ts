@@ -39,7 +39,6 @@ import {
   saveInputDeviceId,
 } from '@/lib/mic-capture'
 import { createPitchScratch, estimateFromFilled, MAX_WINDOW } from '@/lib/mpm'
-import { filterBuffer } from '@/lib/pitch-filter'
 import { createSmoothState, pushEstimate, type SmoothState } from '@/lib/pitch-smooth'
 import {
   isReferenceToneLeak,
@@ -154,6 +153,10 @@ let lastTick = 0
 let emptySince = 0
 let emptyRetries = 0
 let lastRmsLog = 0
+let listeningSince = 0
+let gapStartedAt = 0
+let firstNoteLogged = false
+let workletWarmed = false
 
 function pitchWorkletUrl(): string {
   const base = import.meta.env.BASE_URL.endsWith('/')
@@ -220,10 +223,22 @@ async function loadPitchWorklet(ctx: AudioContext): Promise<boolean> {
   const url = pitchWorkletUrl()
   try {
     await ctx.audioWorklet.addModule(url)
+    workletWarmed = true
     return true
   } catch (error) {
     lastError = `WORKLET: ${error instanceof Error ? error.message : String(error)} @ ${url}`
     return false
+  }
+}
+
+/** Compile the pitch worklet as soon as Tuner is on screen, before the first pluck. */
+export async function warmPitchWorklet(): Promise<void> {
+  if (workletWarmed) return
+  try {
+    const ctx = getCaptureAudioContext()
+    await loadPitchWorklet(ctx)
+  } catch {
+    workletWarmed = false
   }
 }
 
@@ -266,6 +281,23 @@ function applyEstimate(hz: number, clarity: number, signal: number, now: number)
   lastTick = now
   const dt = Math.min(0.05, Math.max(0.003, (now - prev) / 1000))
   const next = pushEstimate(smooth, heard, clarity, heard > 0 ? signal : 0, now, dt)
+  if (next.onset && next.hz) {
+    const origin = gapStartedAt || listeningSince || now
+    noteAudioEvent(
+      `tuner onset dt=${(now - origin).toFixed(0)}ms hz=${next.hz.toFixed(2)} clr=${clarity.toFixed(3)}`,
+    )
+  }
+  if (next.hz === null) {
+    if (!gapStartedAt) gapStartedAt = now
+    firstNoteLogged = false
+  } else if (!firstNoteLogged) {
+    firstNoteLogged = true
+    const origin = gapStartedAt || listeningSince || now
+    noteAudioEvent(
+      `tuner first-note ${(now - origin).toFixed(0)}ms hz=${next.hz.toFixed(2)} clr=${clarity.toFixed(3)} onset=${next.onset ? '1' : '0'}`,
+    )
+    gapStartedAt = 0
+  }
   const rawNote = hz > 0 ? analyzeFrequency(hz, a4Hz) : null
   const debug = currentDebug({
     rms: signal,
@@ -309,6 +341,9 @@ function teardown(nextStatus: TunerStatus | null): void {
   lastTick = 0
   emptySince = 0
   lastRmsLog = 0
+  listeningSince = 0
+  gapStartedAt = 0
+  firstNoteLogged = false
   smooth = createSmoothState()
   engine = 'none'
   lastDeviceLabel = stream ? lastDeviceLabel : '—'
@@ -685,16 +720,20 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
     connectRawInput(ctx, pitched, analyser)
     const scratch = createPitchScratch()
     const buffer = new Float32Array(fftSize)
-    const filtered = new Float32Array(fftSize)
     let prevHz: number | null = null
+    let misses = 0
     const tick = () => {
       if (sessionId !== session) return
       analyser.getFloatTimeDomainData(buffer)
-      filterBuffer(buffer, ctx.sampleRate, filtered)
-      const signal = rms(filtered.subarray(filtered.length - Math.min(filtered.length, 2048)))
-      const estimate = estimateFromFilled(filtered, filtered.length, ctx.sampleRate, scratch, prevHz)
-      if (estimate.frequency > 0) prevHz = estimate.frequency
-      else if (signal < 0.002) prevHz = null
+      const signal = rms(buffer.subarray(buffer.length - Math.min(buffer.length, 2048)))
+      const estimate = estimateFromFilled(buffer, buffer.length, ctx.sampleRate, scratch, prevHz)
+      if (estimate.frequency > 0) {
+        prevHz = estimate.frequency
+        misses = 0
+      } else {
+        misses += 1
+        if (misses > 12) prevHz = null
+      }
       onEstimate(estimate.frequency, estimate.clarity, signal)
       raf = requestAnimationFrame(tick)
     }
@@ -731,6 +770,9 @@ export async function startTuner(options: StartOptions = {}): Promise<void> {
 
     if (finishIfTunerHidden(session)) return
     const needsGesture = contextNeedsResume(ctx)
+    listeningSince = performance.now()
+    gapStartedAt = listeningSince
+    firstNoteLogged = false
     noteAudioEvent(
       `tuner listening ctx=${ctx.state} sr=${ctx.sampleRate} engine=${engine} ${currentDebug().trackState} muted=${currentDebug().muted ? '1' : '0'}`,
     )

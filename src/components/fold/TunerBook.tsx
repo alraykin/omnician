@@ -198,7 +198,7 @@ function BookScale({
       const target = liveRef.current && centsRef.current !== null ? Math.max(-50, Math.min(50, centsRef.current)) : 0
       if (liveRef.current && centsRef.current !== null) {
         const delta = target - shownRef.current
-        shownRef.current += delta * (Math.abs(delta) > 8 ? 0.48 : 0.34)
+        shownRef.current += delta * (Math.abs(delta) > 12 ? 1 : Math.abs(delta) > 6 ? 0.7 : 0.38)
       } else {
         shownRef.current *= 0.9
       }
